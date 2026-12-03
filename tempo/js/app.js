@@ -441,6 +441,7 @@ function finishChange({ text, draft, log, confirm, before, itemsBefore, understo
     return;
   }
   markChanged(itemsBefore, draft.items);
+  rejects.length = 0;
   const undoId = commit(log[0] || 'Modifica', () => Object.assign(state, pick(draft)));
   addMsg({ role: 'assistant', text, changes, applied: true, undoId, said });
 }
@@ -478,6 +479,7 @@ function applyPending() {
   }
   const draft = pending.draft;
   pending = null;
+  rejects.length = 0; // una proposta accettata interrompe la serie di rifiuti
   markChanged(state.items, draft.items);
   const undoId = commit('Modifica confermata', () => Object.assign(state, pick(draft)));
   if (m) { m.applied = true; m.undoId = undoId; }
@@ -2335,7 +2337,7 @@ function sentText(prov, preset) {
   if (prov === 'base') return 'Niente esce dal telefono: le frasi le capisco qui.';
   if (prov === 'local') return 'Niente esce dal telefono: il modello gira qui. Solo il primo avvio scarica il modello.';
   const where = prov === 'claude' ? 'Anthropic' : (ONLINE_PRESETS[preset]?.label || 'il servizio scelto');
-  return `Quando scrivi nella barra mando a ${esc(where)}: la frase, gli ultimi messaggi, attività, obiettivi, impegni, preferenze e quello che ricordo di te. Le foto restano qui.`;
+  return `Quando scrivi nella barra o chiedi un riepilogo mando a ${esc(where)}: la frase, gli ultimi messaggi, attività con note e liste, piano dei prossimi giorni, obiettivi, progetti, impegni, preferenze, durate reali e quello che ricordo di te. Le foto restano qui.`;
 }
 function renderSettings() {
   const P = state.prefs, S = state.settings;
@@ -2397,7 +2399,7 @@ function renderSettings() {
     <div class="group"><h2>Come funziona</h2>
       <div class="card how">
         <p><b>Ti aiuta così:</b> tu dici cosa devi fare, Tempo trova quando. Se cambia qualcosa, ripianifica.</p>
-        <p><b>Chi decide:</b> l'assistente capisce le frasi e propone. Orari e durate li calcolano regole fisse, sempre uguali. Tocca una carta per vedere perché è a quell'ora.</p>
+        <p><b>Chi decide:</b> l'assistente capisce le frasi e propone. Orari e durate li calcolano regole fisse, sempre uguali. Tocca un'attività per vedere perché è a quell'ora.</p>
         <p><b>Cosa non sa:</b> cosa succede fuori dall'app, quanto sei stanco, un impegno spostato altrove. Se un orario non va, spostalo o dimmelo.</p>
         <p><b>Come migliora:</b> quando segni le cose come fatte impara le durate reali e le fasce in cui lavori davvero. Lo vedi, e lo togli, in «Cosa ho imparato».</p>
       </div>
@@ -3158,7 +3160,7 @@ function bind() {
       // dire cosa fa il tocco, subito (PAIR, «Feedback + Control»)
       toast(d?.disabled ? 'Non la uso più: pianifico con la durata che scrivi tu.' : 'La uso di nuovo per stimare le durate.');
     }
-    if (tt?.dataset.learnForget) { commit('Dimentica', () => forgetLearned(state, tt.dataset.learnForget, Date.now())); toast('Dimenticato: non conta più nel piano. Puoi annullare.'); }
+    if (tt?.dataset.learnForget) { commit('Dimentica', () => forgetLearned(state, tt.dataset.learnForget, Date.now())); toast('Dimenticato: non conta più nel piano.'); }
     if (tt?.dataset.delhabit) commit('Abitudine rimossa', () => applyOps(state, [{ action: 'remove_habit', id: tt.dataset.delhabit }]));
     if (tt?.dataset.delgoal) {
       const gid = tt.dataset.delgoal;

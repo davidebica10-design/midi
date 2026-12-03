@@ -46,7 +46,7 @@ test('fascia chiesta: spiega la fascia; se è piena, lo dice (controfattuale)', 
   b = blockOf(planDays(t, NOW, 3), 'Corsa');
   assert.ok(b && b.start < 18 * 60, 'finisce prima della sera');
   assert.ok(kinds(b).includes('full'));
-  assert.match(vm.whyLines(b, TODAY).join(' '), /La sera era già piena/);
+  assert.match(vm.whyLines(b, TODAY).join(' '), /La sera non aveva spazio/);
 });
 
 test('dipendenza: viene dopo l\'attività da cui dipende, e lo nomina', () => {
