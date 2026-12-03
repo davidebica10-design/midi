@@ -90,13 +90,37 @@ function score(t, day) {
   return s;
 }
 
+/** Le fasce in cui cercare, in ordine; ognuna dice da dove viene (per spiegare l'orario). */
 function windowOrder(t, prefs) {
   const order = [];
-  if (t.window && WINDOWS[t.window]) order.push(WINDOWS[t.window]);
+  if (t.window && WINDOWS[t.window]) order.push({ range: WINDOWS[t.window], why: { k: 'window', v: t.window } });
   // lavoro pesante e lavoro sui progetti: nella fascia in cui rendi di più
-  else if (((t.energy || 2) >= 3 || t.project) && prefs.focusWindow && WINDOWS[prefs.focusWindow]) order.push(WINDOWS[prefs.focusWindow]);
-  order.push([0, 24 * 60]);
+  else if (((t.energy || 2) >= 3 || t.project) && prefs.focusWindow && WINDOWS[prefs.focusWindow]) order.push({ range: WINDOWS[prefs.focusWindow], why: { k: 'focus', v: prefs.focusWindow } });
+  order.push({ range: [0, 24 * 60], why: null });
   return order;
+}
+
+/**
+ * Perché un'attività flessibile è finita lì: motivi calcolati dalle stesse regole che l'hanno collocata.
+ * Dati strutturati ({ k, v }), le parole le scrive viewmodel.whyLines. Al massimo 3, dal più forte.
+ */
+function whyOf(t, day, ctx) {
+  const out = [];
+  if (t.deadline) {
+    const d = daysBetween(day, t.deadline);
+    if (d <= 2) out.push({ k: 'deadline', v: Math.max(0, d) });
+  }
+  if (t.date && t.date < day) out.push({ k: 'late' });
+  if (t.spent > 0) out.push({ k: 'resume' });
+  if (ctx.dep) out.push({ k: 'after', v: ctx.dep });
+  if (ctx.win) out.push(ctx.win);
+  if (ctx.heavyRest) out.push({ k: 'heavyRest' });
+  if ((t.priority || 2) >= 3 && !out.some((w) => w.k === 'deadline')) out.push({ k: 'high' });
+  if (t.project && prefsRef.projectDue?.[t.project] && daysBetween(day, prefsRef.projectDue[t.project]) <= 21) out.push({ k: 'goal', v: prefsRef.projectDue[t.project] });
+  if (!out.length || !out.some((w) => ['after', 'window', 'focus', 'full', 'heavyRest'].includes(w.k))) out.push({ k: 'first' });
+  const top = out.slice(0, 3);
+  if (ctx.left > 0) top.push({ k: 'split', v: ctx.left });
+  return top;
 }
 
 // Eventi virtuali dagli impegni ricorrenti
@@ -245,11 +269,11 @@ export function planDay(day, items, prefs, now, pool, recurring, anchors = {}) {
     if (paceCap(t) <= 0) continue; // questa settimana ha già il suo ritmo
     // dipendenze
     let minStart = 0;
-    let blockedBy = null;
+    let blockedBy = null, depTitle = null;
     for (const depId of t.dependsOn || []) {
       const dep = items.find((x) => x.id === depId);
       if (!dep || dep.status === 'done') continue;
-      if (placedEnd.has(depId)) minStart = Math.max(minStart, placedEnd.get(depId) + P.buffer);
+      if (placedEnd.has(depId) && placedEnd.get(depId) + P.buffer > minStart) { minStart = placedEnd.get(depId) + P.buffer; depTitle = dep.title; }
       else if (!placedBefore.has(depId)) { blockedBy = dep; break; }
     }
     if (blockedBy) { unscheduled.push({ item: t, reason: `dipende da «${blockedBy.title}»` }); continue; }
@@ -261,18 +285,21 @@ export function planDay(day, items, prefs, now, pool, recurring, anchors = {}) {
     }
 
     let slot = null;
-    for (const [ws, we] of windowOrder(t, P)) {
+    const order = windowOrder(t, P);
+    for (const { range: [ws, we], why: wWhy } of order) {
       for (let gi = 0; gi < gaps.length && !slot; gi++) {
         const [gs, ge] = gaps[gi];
         let s = Math.max(gs, ws, minStart);
+        const byDep = depTitle && minStart >= Math.max(gs, ws);
+        let rested = false;
         // evita due attività pesanti consecutive
         if (heavy) {
           const prev = placedFlex.find((p) => p.end + P.buffer >= s - 1 && p.end <= s && (p.item.energy || 2) >= 3);
           const prevFixed = fixed.find((p) => p.end + P.buffer >= s - 1 && p.end <= s && (p.item.energy || 2) >= 3);
-          if (prev || prevFixed) s += P.heavyRest;
+          if ((prev || prevFixed) && P.heavyRest > 0) { s += P.heavyRest; rested = true; }
         }
         s = ceil5(s);
-        if (s + dur <= Math.min(ge, we)) slot = { gi, s };
+        if (s + dur <= Math.min(ge, we)) slot = { gi, s, why: { dep: byDep ? depTitle : null, win: wWhy || (order[0].why ? { k: 'full', v: order[0].why.v } : null), heavyRest: rested } };
       }
       if (slot) break;
     }
@@ -296,7 +323,7 @@ export function planDay(day, items, prefs, now, pool, recurring, anchors = {}) {
     }
     if (capKey) projUsed[capKey] = (projUsed[capKey] || 0) + dur;
     if (t.goalId && !t.date) (goalDays[t.goalId] ||= []).push(day);
-    const b = { id: t.id, item: t, start: slot.s, end, type: 'flex', part: left > 0 ? left : 0, carried: !!(t.date && t.date < day) || (!t.date && day !== today && pool.includes(t)) };
+    const b = { id: t.id, item: t, start: slot.s, end, type: 'flex', part: left > 0 ? left : 0, why: whyOf(t, day, { ...slot.why, left }), carried: !!(t.date && t.date < day) || (!t.date && day !== today && pool.includes(t)) };
     blocks.push(b);
     placedFlex.push(b);
     placedEnd.set(t.id, end);

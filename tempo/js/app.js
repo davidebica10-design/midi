@@ -490,10 +490,24 @@ function discardPending(silent) {
   if (m) m.applied = false;
   pending = null;
   save(state);
-  if (!silent) renderChat();
+  if (!silent) { renderChat(); noteReject(); }
 }
 
+/** Quando hai rifiutato proposte dell'assistente (annullate o scartate): solo in memoria, per questa sessione. */
+const rejects = [];
+function noteReject() {
+  rejects.push(Date.now());
+  if (!vm.rejectedTooOften(rejects, Date.now())) return;
+  rejects.length = 0;
+  notice({
+    key: 'rifiuti', what: 'Hai rifiutato due proposte di fila.',
+    why: 'Forse non ho capito cosa intendi.',
+    next: 'Scrivi una cosa per volta, con giorno e ora. Oppure aggiungila tu.',
+    action: { label: 'Aggiungi a mano', fn: () => openSheet(null) },
+  });
+}
 function doUndo(id) {
+  const fromAi = state.chat.some((m) => m.role === 'assistant' && m.undoId === id);
   const e = popUndo(state, id);
   if (!e) { toast('Niente da annullare'); return; }
   for (const m of state.chat) if (m.undoId && !undoExists(m.undoId)) { m.undoId = null; m.undone = true; }
@@ -504,6 +518,7 @@ function doUndo(id) {
   save(state);
   renderAll();
   toast('Modifica annullata');
+  if (fromAi) noteReject();
 }
 const undoExists = hasUndo;
 
@@ -1763,6 +1778,8 @@ function openSheet(id, preset = {}, keepPhoto = false) {
   const t = today(), tm = addDays(t, 1);
   const chip = (group, val, label, extra = '') => `<button type="button" class="ch" data-ed="${group}" data-v="${esc(String(val))}" ${extra}>${label}</button>`;
   const colors = [['', 'Carta'], ['rose', 'Rosa'], ['lilac', 'Lilla'], ['sage', 'Salvia'], ['sand', 'Sabbia'], ['sky', 'Cielo']];
+  // perché è lì: le regole del motore che l'hanno messa a quell'ora (PAIR, «Explainability + Trust»)
+  const why = it && it.status !== 'done' && it.kind === 'task' ? whyHtml(it.id) : '';
   $('#sheet-form').innerHTML = `
     <h2 id="sheet-title" class="sr-only">${isNew ? 'Nuova carta' : 'Modifica la carta'}</h2>
     <div class="ed-card" id="ed-card">
@@ -1775,6 +1792,7 @@ function openSheet(id, preset = {}, keepPhoto = false) {
       ${colors.map(([c, l]) => `<button type="button" class="sw" data-ed="color" data-v="${c}" data-c="${c}" role="radio" aria-label="${l}"></button>`).join('')}
       <button type="button" class="sw photo" data-photo="pick" aria-label="Foto"><i class="ic ic-photo" aria-hidden="true"></i></button>
     </div>
+    ${why}
     <section class="ed-row"><span class="ed-k">Quando</span><div class="chips-x">
       ${v.kind === 'task' ? chip('date', '', 'Quando vuoi') : ''}${chip('date', t, 'Oggi')}${chip('date', tm, 'Domani')}
       <label class="ch ch-in" data-ed-in="date"><span id="ed-date-l">Altro giorno</span><input type="date" id="ed-date" aria-label="Scegli il giorno"></label>
@@ -1809,6 +1827,19 @@ function openSheet(id, preset = {}, keepPhoto = false) {
   renderEditor();
   showSheet();
   if (isNew && !keepPhoto) setTimeout(() => $('#sheet-form .ed-title').focus(), 300);
+}
+
+/** «Perché a quest'ora»: il primo blocco dell'attività nel piano e i motivi del motore. Niente se non è nel piano. */
+function whyHtml(id) {
+  for (const [d, p] of Object.entries(plan)) {
+    const b = p.blocks.find((x) => x.id === id);
+    if (!b) continue;
+    const lines = vm.whyLines(b, today());
+    if (!lines.length) return '';
+    const hint = b.type === 'flex' ? '<p class="ed-why-n">Non ti va? Scegli tu giorno e ora qui sotto.</p>' : '';
+    return `<details class="ed-more ed-why"><summary>Perché ${esc(dayLabel(d, today()))} alle ${fmtMin(b.start)}</summary><ul>${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>${hint}</details>`;
+  }
+  return '';
 }
 
 // ---- impegno ricorrente: si modifica come una carta (titolo, orario, giorni, colore)
@@ -2299,6 +2330,13 @@ function closeSettings() {
   setTimeout(() => { if (!settingsOpen) { p.hidden = true; p.classList.remove('closing'); } }, 300);
 }
 // ---------------------------------------------------------------- impostazioni / memoria
+/** Cosa esce dal telefono con il motore scelto (PAIR, «Data Collection» e «Explainability + Trust»): detto dove scegli. */
+function sentText(prov, preset) {
+  if (prov === 'base') return 'Niente esce dal telefono: le frasi le capisco qui.';
+  if (prov === 'local') return 'Niente esce dal telefono: il modello gira qui. Solo il primo avvio scarica il modello.';
+  const where = prov === 'claude' ? 'Anthropic' : (ONLINE_PRESETS[preset]?.label || 'il servizio scelto');
+  return `Quando scrivi nella barra mando a ${esc(where)}: la frase, gli ultimi messaggi, attività, obiettivi, impegni, preferenze e quello che ricordo di te. Le foto restano qui.`;
+}
 function renderSettings() {
   const P = state.prefs, S = state.settings;
   const ctxv = vm.context({ state, now: Date.now(), fits: goalFits() });
@@ -2356,6 +2394,15 @@ function renderSettings() {
 
     ${settingsLookHtml()}
 
+    <div class="group"><h2>Come funziona</h2>
+      <div class="card how">
+        <p><b>Ti aiuta così:</b> tu dici cosa devi fare, Tempo trova quando. Se cambia qualcosa, ripianifica.</p>
+        <p><b>Chi decide:</b> l'assistente capisce le frasi e propone. Orari e durate li calcolano regole fisse, sempre uguali. Tocca una carta per vedere perché è a quell'ora.</p>
+        <p><b>Cosa non sa:</b> cosa succede fuori dall'app, quanto sei stanco, un impegno spostato altrove. Se un orario non va, spostalo o dimmelo.</p>
+        <p><b>Come migliora:</b> quando segni le cose come fatte impara le durate reali e le fasce in cui lavori davvero. Lo vedi, e lo togli, in «Cosa ho imparato».</p>
+      </div>
+    </div>
+
     <div class="group"><h2>Assistente AI</h2>
       <div class="card">
         <div class="row"><label for="provider">Motore</label><select id="provider">
@@ -2392,6 +2439,7 @@ function renderSettings() {
         })[preset],
         claude: 'La chiave resta su questo iPhone e va solo ad api.anthropic.com. La crei su <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>. L\'API si paga a parte, non è inclusa negli abbonamenti Claude.',
       }[prov]}</p>
+      <p class="note">${sentText(prov, preset)}</p>
     </div>
 
     ${settingsDeciderHtml()}
@@ -3104,8 +3152,13 @@ function bind() {
     if (t.dataset.delrec && confirm('Eliminare l\'impegno ricorrente?')) commit('Elimina ricorrenza', () => { state.recurring = state.recurring.filter((x) => x.id !== t.dataset.delrec); });
     if (t.id === 'mem-add') addMemory();
     const tt = t.closest('button');
-    if (tt?.dataset.learnToggle) commit('Cosa ho imparato', () => { const d = state.learned.durations[tt.dataset.learnToggle]; if (d) d.disabled = !d.disabled; updateDurations(state); });
-    if (tt?.dataset.learnForget) commit('Dimentica', () => forgetLearned(state, tt.dataset.learnForget, Date.now()));
+    if (tt?.dataset.learnToggle) {
+      const d = state.learned.durations[tt.dataset.learnToggle];
+      commit('Cosa ho imparato', () => { if (d) d.disabled = !d.disabled; updateDurations(state); });
+      // dire cosa fa il tocco, subito (PAIR, «Feedback + Control»)
+      toast(d?.disabled ? 'Non la uso più: pianifico con la durata che scrivi tu.' : 'La uso di nuovo per stimare le durate.');
+    }
+    if (tt?.dataset.learnForget) { commit('Dimentica', () => forgetLearned(state, tt.dataset.learnForget, Date.now())); toast('Dimenticato: non conta più nel piano. Puoi annullare.'); }
     if (tt?.dataset.delhabit) commit('Abitudine rimossa', () => applyOps(state, [{ action: 'remove_habit', id: tt.dataset.delhabit }]));
     if (tt?.dataset.delgoal) {
       const gid = tt.dataset.delgoal;
