@@ -28,6 +28,7 @@ Tempo non è un'agenda: costruisce la giornata in base a ciò che stai cercando 
 
 ## Novità: si adatta, ti segue fuori dall'app, racconta il mese
 
+- **Il giorno è una lavagna** (`js/board.js`): sfondo a puntini, al centro il box del giorno con la data e una pillola colorata per ogni carta, le carte intorno (vicino al box quello che resta da fare). Si sposta con un dito, si ingrandisce con due; il box apre il calendario, una pillola porta alla sua carta. Con un'attività in corso il box si allarga, la pillola scende, il box prende il colore dell'attività e mostra l'arco delle carte di oggi. ⋯ → Aspetto → «Giorno a lavagna» per tornare alle colonne.
 - **Si adatta a cosa fai** (`js/genui.js`): sfondo, motivo e carte cambiano con il momento della giornata e con il tipo di obiettivo. Per un EP compare la griglia brani × fasi e il conto alla rovescia all'uscita; per un esame il conto alla rovescia e le prossime sessioni; durante un'attività resta solo quella. L'AI può proporre l'aspetto di un obiettivo, ma solo scegliendo tra stili già disegnati. ⋯ → Aspetto per bloccare colori e disposizione o spegnere tutto.
 - **Il tuo mese** (`js/recap.js`): il racconto di come hai usato il tempo, scritto da Gemini con la tua chiave (o dal codice senza AI), da condividere. Sotto, puoi chiacchierare con il tuo tempo.
 - **Decisioni** (`js/decide.js`): un modello decisionale (CLM-8B di Stanford e NVIDIA, embeddings NVIDIA NIM o Gemini, Nemotron) può scegliere tra opzioni già valide; se non risponde in tempo decidono le regole.

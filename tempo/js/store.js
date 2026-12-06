@@ -157,7 +157,7 @@ export function sanitizeState(s) {
     ui: (() => {
       const U = obj(P.ui);
       const pal = Array.isArray(U.lockPalette) && U.lockPalette.length === 3 && U.lockPalette.every((h) => SAFE_HEX6.test(h)) ? U.lockPalette.map((h) => h.toLowerCase()) : null;
-      return { adaptive: U.adaptive !== false, motif: U.motif !== false, lockPalette: pal, lockLayout: LAYOUTS.includes(U.lockLayout) ? U.lockLayout : null };
+      return { adaptive: U.adaptive !== false, motif: U.motif !== false, board: U.board !== false, lockPalette: pal, lockLayout: LAYOUTS.includes(U.lockLayout) ? U.lockLayout : null };
     })() };
   return s;
 }

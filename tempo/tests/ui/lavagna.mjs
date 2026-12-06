@@ -1,0 +1,198 @@
+// Prova nel browser della lavagna (vista del giorno predefinita). NON fa parte di `npm test`.
+// Uso: node tests/ui/lavagna.mjs [--shots <cartella>]   (vedi README.md)
+import { createRequire } from 'node:module';
+import { execSync } from 'node:child_process';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const shotsDir = process.argv.includes('--shots') ? path.resolve(process.argv[process.argv.indexOf('--shots') + 1] || 'shots') : null;
+if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
+
+async function trovaPlaywright() {
+  try { return await import('playwright'); } catch {}
+  try { const g = execSync('npm root -g', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); return createRequire(path.join(g, '/'))('playwright'); } catch {}
+  return null;
+}
+const pw = await trovaPlaywright();
+const chromium = pw && (pw.chromium || pw.default?.chromium);
+if (!chromium) { console.log('saltato: Playwright non è installato (non è una dipendenza del progetto).'); process.exit(0); }
+
+const TZ = 'Europe/Rome';
+const DAY = '2026-12-10';
+const at = (h, m = 0) => Date.UTC(2026, 11, 10, h - 1, m);
+const base = { priority: 2, energy: 2, durationEstimated: false, dependsOn: [], notes: '', project: null, goalId: null, theme: null, spent: 0, deadline: null, earliest: null, window: null, startedAt: null, doneAt: null, actual: null, createdAt: at(7), updatedAt: at(7) };
+let n = 0;
+const task = (title, duration, o = {}) => ({ ...base, id: 't' + ++n, title, kind: 'task', date: DAY, start: null, duration, status: 'todo', ...o });
+const ev = (title, h, m, duration, o = {}) => ({ ...base, id: 'e' + ++n, title, kind: 'event', date: DAY, start: h * 60 + m, duration, status: 'todo', ...o });
+const projects = [
+  { id: 'p1', name: 'Design review', color: '#FFD476' }, { id: 'p2', name: 'Traccia 03', color: '#FF7367' }, { id: 'p3', name: 'Moodboard', color: '#921A1A' },
+];
+const items = () => [
+  ev('Call con Luana', 9, 0, 45, { project: 'p1' }), ev('Studio IBMT', 11, 0, 60), ev('Brief Ekso', 15, 0, 60, { project: 'p3' }),
+  task('Mix e master', 90, { project: 'p2' }), task('Export reel', 30, { color: 'sky' }), task('Spesa', 30, { notes: 'Lista già pronta' }),
+  task('Stretching', 20, { status: 'done', doneAt: at(8, 10), actual: 20 }), task('Caffè', 15, { status: 'done', doneAt: at(8, 30), actual: 15, color: 'rose' }),
+  task('Palestra', 60, { color: 'lilac' }), task('Rivedi il piano', 30, { project: 'p3' }),
+];
+
+const TIPI = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const server = http.createServer((req, res) => {
+  let p = decodeURIComponent(new URL(req.url, 'http://x').pathname); if (p.endsWith('/')) p += 'index.html';
+  const f = path.join(ROOT, p);
+  if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
+  res.writeHead(200, { 'content-type': TIPI[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
+  fs.createReadStream(f).pipe(res);
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const url = `http://127.0.0.1:${server.address().port}/index.html`;
+
+let ok = 0, ko = 0;
+const check = (cond, msg) => { if (cond) ok++; else { ko++; console.log('  FALLITO: ' + msg); } };
+const browser = await chromium.launch();
+
+async function apri(scheme, { reduced = false, width = 390, height = 844, touch = true, time = [8, 40], quiet = true } = {}) {
+  n = 0;
+  const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: shotsDir ? 2 : 1, isMobile: touch, hasTouch: touch, serviceWorkers: 'block', colorScheme: scheme, reducedMotion: reduced ? 'reduce' : 'no-preference', locale: 'it-IT', timezoneId: TZ });
+  const page = await ctx.newPage();
+  const errs = [];
+  page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
+  page.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
+  const fuori = [];
+  await page.route((u) => new URL(u).hostname !== '127.0.0.1', (r) => { const u = r.request().url(); if (/^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(u)) return r.fulfill({ status: 200, contentType: 'text/css', body: '' }); fuori.push(u); r.abort(); });
+  const st = { schema: 5, onboarded: true, items: items(), projects, focus: null, stats: { createdAt: at(0) - 864e5 * 20, lastOpenAt: at(...time) - 6e4, backupShownOn: DAY, exportedEdits: 0, edits: 0 } };
+  await page.clock.install({ time: at(...time) });
+  await page.addInitScript((x) => { try { localStorage.setItem('tempo.v1', JSON.stringify(x)); } catch {} }, st);
+  await page.goto(url);
+  await page.waitForSelector('#board .day-box');
+  if (quiet) await quieta(page);
+  return { ctx, page, errs, fuori };
+}
+async function quieta(page) {
+  await page.clock.runFor(1500);
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))));
+  await page.clock.runFor(300);
+}
+const misure = (page) => page.evaluate(() => {
+  const r = (el) => { const b = el.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; };
+  const box = document.querySelector('.day-box');
+  const ws = [...document.querySelectorAll('#board .bw')];
+  const rects = [box, ...ws].map(r);
+  let overlap = 0;
+  for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
+    const a = rects[i], b = rects[j];
+    if (a.x < b.x + b.w - 1 && b.x < a.x + a.w - 1 && a.y < b.y + b.h - 1 && b.y < a.y + a.h - 1) overlap++;
+  }
+  return {
+    box: r(box), vw: innerWidth, vh: innerHeight, overlap, cards: document.querySelectorAll('#board .bc').length,
+    pills: document.querySelectorAll('.db-pill').length, pillsDone: document.querySelectorAll('.db-pill.done').length,
+    done: document.querySelectorAll('#board .bc.done').length, n: document.querySelector('.db-n')?.textContent, m: document.querySelector('.db-m')?.textContent,
+    plane: document.querySelector('#board-plane').style.transform, sheet: !document.querySelector('#sheet').hidden,
+    checks: [...document.querySelectorAll('.bc-check')].map((b) => { const q = b.getBoundingClientRect(); return Math.min(q.width, q.height); }),
+    hero: getComputedStyle(document.querySelector('#hero')).display,
+  };
+});
+
+for (const scheme of ['dark', 'light']) {
+  const { ctx, page, errs, fuori } = await apri(scheme);
+  const s = scheme === 'dark' ? 'scuro' : 'chiaro';
+  const m = await misure(page);
+  if (shotsDir) await page.screenshot({ path: path.join(shotsDir, `lavagna-${scheme}.png`) });
+  check(m.n === '10' && m.m === 'Dicembre', `${s}: il box doveva dire 10 Dicembre (${m.n} ${m.m})`);
+  check(m.cards === 10 && m.pills === 10, `${s}: 10 carte e 10 pillole attese (${m.cards} carte, ${m.pills} pillole)`);
+  check(m.done === 2 && m.pillsDone === 2, `${s}: 2 fatte e 2 pillole fatte attese (${m.done}, ${m.pillsDone})`);
+  check(m.overlap === 0, `${s}: ${m.overlap} sovrapposizioni tra carte e box`);
+  const cx = m.box.x + m.box.w / 2, cy = m.box.y + m.box.h / 2;
+  check(Math.abs(cx - m.vw / 2) < 4 && Math.abs(cy - m.vh / 2) < 40, `${s}: il box doveva stare al centro (${Math.round(cx)},${Math.round(cy)})`);
+  check(m.checks.every((c) => c >= 43.5), `${s}: spunte sotto i 44 px (${m.checks.join(', ')})`);
+  check(m.hero === 'none', `${s}: il saluto doveva lasciare il posto al box`);
+
+  // trascinare sposta la lavagna e non apre carte
+  await page.mouse.move(200, 600); await page.mouse.down(); await page.mouse.move(120, 420, { steps: 8 }); await page.mouse.up();
+  await quieta(page);
+  const m2 = await misure(page);
+  check(m2.plane !== m.plane, `${s}: il trascinamento doveva spostare la lavagna`);
+  check(!m2.sheet, `${s}: il trascinamento ha aperto una carta`);
+  check(await page.isVisible('#board-home'), `${s}: dopo lo spostamento doveva comparire «Torna al giorno»`);
+  await page.click('#board-home'); await quieta(page);
+  check(await page.isHidden('#board-home'), `${s}: «Torna al giorno» doveva riportare al centro`);
+
+  // la spunta conclude, la pillola lo segue
+  const target = await page.$('.bc:not(.done) .bc-check');
+  await target.scrollIntoViewIfNeeded().catch(() => {});
+  const id = await target.getAttribute('data-check');
+  await page.evaluate((k) => { const w = document.querySelector(`.bw[data-k="${k}"]`); w && w.querySelector('.bc-check').click(); }, id);
+  await quieta(page);
+  const m3 = await misure(page);
+  check(m3.done === 3 && m3.pillsDone === 3 && !m3.sheet, `${s}: la spunta doveva concludere senza aprire il foglio (${m3.done} fatte, ${m3.pillsDone} pillole, foglio ${m3.sheet})`);
+
+  // la pillola porta alla carta, il tocco sulla carta apre il foglio
+  await page.click('.db-pill >> nth=0'); await quieta(page);
+  await page.click('.bc:not(.done) .bc-title >> nth=0'); await quieta(page);
+  check((await misure(page)).sheet, `${s}: il tocco su una carta doveva aprire il foglio`);
+  await page.keyboard.press('Escape'); await quieta(page);
+
+  // il box apre il calendario
+  await page.click('.db-date'); await quieta(page);
+  check(await page.evaluate(() => document.querySelector('#app').classList.contains('mode-overview')), `${s}: il box doveva aprire il calendario`);
+  check(errs.length === 0, `${s}: errori in console: ${errs.join(' | ')}`);
+  check(fuori.length === 0, `${s}: richieste fuori: ${fuori.join(' ')}`);
+  await ctx.close();
+}
+
+// spenta nelle Impostazioni si torna alle colonne
+{
+  const { ctx, page, errs } = await apri('dark');
+  await page.click('#open-settings'); await quieta(page);
+  await page.click('#ui-board'); await quieta(page);
+  await page.keyboard.press('Escape'); await quieta(page);
+  const cols = await page.evaluate(() => ({ board: !!document.querySelector('#board'), cols: document.querySelectorAll('#collage > .col').length, mode: document.querySelector('#app').classList.contains('board-mode') }));
+  check(!cols.board && !cols.mode && cols.cols === 2, `impostazioni: spenta la lavagna dovevano tornare le colonne (${JSON.stringify(cols)})`);
+  check(errs.length === 0, `impostazioni: errori in console: ${errs.join(' | ')}`);
+  await ctx.close();
+}
+
+// attività in corso: il box gioca la sequenza (frame 13 → 19) e finisce con l'arco
+for (const scheme of ['dark', 'light']) {
+  const { ctx, page, errs } = await apri(scheme, { time: [9, 10], quiet: false });
+  const passi = [];
+  for (let k = 0; k < 8; k++) {
+    passi.push(await page.evaluate(() => document.querySelector('.day-box')?.dataset.step ?? null));
+    if (shotsDir && scheme === 'dark') await page.locator('.day-box').screenshot({ path: path.join(shotsDir, `box-passo-${k}.png`) });
+    await page.clock.runFor(450);
+  }
+  await quieta(page);
+  const fine = await page.evaluate(() => {
+    const b = document.querySelector('.day-box');
+    return { live: b.classList.contains('live'), step: b.dataset.step, pct: b.querySelector('.db-pct b')?.textContent, cur: !!b.querySelector('.db-pill.cur'), label: b.querySelector('.db-live')?.getAttribute('aria-label'), gauge: getComputedStyle(b.querySelector('.db-live')).opacity };
+  });
+  if (shotsDir) await page.screenshot({ path: path.join(shotsDir, `lavagna-in-corso-${scheme}.png`) });
+  check(fine.live && fine.cur, `in corso (${scheme}): il box doveva diventare «dal vivo» con la pillola in corso`);
+  check(fine.step === '6' && fine.gauge === '1', `in corso (${scheme}): la sequenza doveva finire con l'arco visibile (passo ${fine.step}, opacità ${fine.gauge})`);
+  check(passi[0] === '-1' && new Set(passi).size >= 5, `in corso (${scheme}): pochi passi visti (${passi.join(',')})`);
+  check(fine.pct === '20%' && /Call con Luana/.test(fine.label || ''), `in corso (${scheme}): arco e nome attesi (${fine.pct}, ${fine.label})`);
+  // ridisegnare (un minuto dopo) non rigioca la sequenza
+  await page.clock.runFor(61000); await quieta(page);
+  check(await page.evaluate(() => document.querySelector('.day-box').dataset.step) === '6', `in corso (${scheme}): la sequenza si è rigiocata da sola`);
+  check(errs.length === 0, `in corso (${scheme}): errori in console: ${errs.join(' | ')}`);
+  await ctx.close();
+}
+{
+  const { ctx, page } = await apri('dark', { time: [9, 10], reduced: true });
+  check(await page.evaluate(() => document.querySelector('.day-box').dataset.step) === '6', 'in corso, movimento ridotto: doveva andare subito all\'ultimo passo');
+  await ctx.close();
+}
+
+// movimento ridotto: nessuna animazione d'ingresso
+{
+  const { ctx, page } = await apri('dark', { reduced: true });
+  const anim = await page.evaluate(() => document.getAnimations().filter((a) => a.effect?.target?.closest?.('#board')).length);
+  check(anim === 0, `movimento ridotto: ${anim} animazioni sulla lavagna`);
+  await ctx.close();
+}
+
+await browser.close();
+server.close();
+console.log(`lavagna: ${ok} ok, ${ko} falliti`);
+process.exit(ko ? 1 : 0);

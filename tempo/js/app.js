@@ -12,6 +12,7 @@ import { goalFit, planSummary, horizonFor, trackLate } from './goals.js';
 import { validatePlan } from './templates.js';
 import { learnedObservations, learnedList, forgetLearned, updateDurations, dropRestDay } from './learn.js';
 import * as vm from './viewmodel.js';
+import { boardColor, cardSize, layoutBoard, dayBox, clampPan, gaugeSegments } from './board.js';
 import { plural, windowLabel, durLabel } from './format.js';
 import { runTurn, localParse, MODELS, claudeGoalPlan, withTimeout, askSystem, claudeAsk } from './ai.js';
 import { runOpenTurn, openGoalPlan, openAsk, preloadLocal, listModels, testOnline, presetOf, DEFAULT_PRESET, LOCAL_MODELS, ONLINE_PRESETS, webgpuAvailable, localModelLoaded, onlineComplete, heavyComplete } from './ai-open.js';
@@ -861,6 +862,16 @@ function renderDayView(animate, opts = {}) {
       <div class="pc-label">Adesso</div></div>`;
   }
 
+  // la lavagna (vista predefinita): il box del giorno al centro, tutte le carte intorno
+  if (boardMode()) {
+    renderBoard(v, sc, { anchor, concluded, animate });
+    $('#undo-btn').hidden = !canUndo();
+    pushSnapshot(v, sc);
+    glowSoon();
+    return;
+  }
+  $('#app').classList.remove('board-mode');
+
   // 1b. la scena: i widget scelti per l'obiettivo che dà il tono (pipeline, conto alla rovescia…), dopo «Adesso»
   for (const w of sc?.widgets || []) put(sceneCardHtml(w, sc, i, rot(w.id)));
 
@@ -895,6 +906,243 @@ function renderDayView(animate, opts = {}) {
   $('#undo-btn').hidden = !canUndo();
   pushSnapshot(v, sc);
   glowSoon();
+}
+
+// ---------------------------------------------------------------- la lavagna (board.js)
+// Il giorno come una lavagna a puntini: il box del giorno al centro (data + una pillola per carta),
+// le carte intorno, la più vicina è la prima. Si sposta con un dito, si ingrandisce con due.
+const boardMode = () => state.prefs.ui?.board !== false;
+const BOARD_S = { min: 0.5, max: 1.6 };
+let bp = { x: 0, y: -24, s: 1 }, boardBounds = null, boardFor = '', boardKeys = new Set(), boardPills = new Set(), lastBoardHtml = '';
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function boardCardHtml(c, i, gone) {
+  const { hex, ink } = boardColor(c);
+  const isTask = c.type === 'task', isEvent = c.type === 'event', done = !!c.done;
+  const waiting = inviteWaiting(c.itemId || c.id);
+  const ck = isEvent && c.checklist?.length ? `${c.checklist.filter((x) => x.done).length} di ${c.checklist.length} nella lista` : '';
+  const sub = done ? `Fatto alle ${c.doneAt}` : waiting ? 'in attesa di risposta' : ck || c.project?.name || (isEvent ? `fino alle ${c.end}` : durLabel(c.minutes));
+  const kind = isEvent ? (c.recurring ? 'Impegno ricorrente' : 'Impegno fisso') : 'Attività';
+  const when = done ? `fatta alle ${c.doneAt}` : isEvent ? `dalle ${c.start} alle ${c.end}` : `alle ${c.start}, ${durLabel(c.minutes)}`;
+  const name = `${kind}: ${c.title}, ${when}${waiting ? ', in attesa di risposta' : ''}${c.project ? ', ' + c.project.name : ''}`;
+  const cls = ['bc', `ink-${ink}`, done ? 'done' : '', gone && !done ? 'gone' : '', c.image ? 'photo' : '', changedIds.has(c.itemId) ? 'flash' : ''].filter(Boolean).join(' ');
+  const check = isTask ? `<button type="button" class="bc-check" data-check="${esc(c.id)}" aria-label="${done ? 'Riapri' : 'Segna come fatta'}: ${esc(c.title)}" aria-pressed="${done}"><i>${ICON_CHECK}</i></button>` : '';
+  return `<div class="${cls}" role="button" tabindex="0" data-item="${esc(c.id)}" style="--bc:${hex};--i:${i}" aria-label="${esc(name)}">
+    ${c.image ? `<div class="bc-img">${imgTag(c.image)}</div>` : ''}
+    <div class="bc-top"><span class="bc-time">${esc(c.start || '')}</span>${check}</div>
+    <div class="bc-txt"><b class="bc-title">${c.important ? '<i class="imp" title="Importante"></i>' : ''}${esc(c.title)}</b><span class="bc-sub">${esc(sub)}</span></div>
+  </div>`;
+}
+
+function dayBoxHtml(b, v, fresh, enter, live) {
+  const pills = b.pills.map((p, j) => `<button type="button" class="db-pill${p.done ? ' done' : ''}${live && p.key === live.key ? ' cur' : ''}${fresh.has(p.key) ? ' new' : ''}" data-pill="${esc(p.key)}" style="--pc:${p.color};--j:${j}" aria-label="${esc(`${p.title}${p.done ? ', fatta' : ''}${live && p.key === live.key ? ', in corso' : ''}: mostrala sulla lavagna`)}"></button>`).join('');
+  const what = b.total ? `${b.done} di ${b.total} fatte` : 'niente in programma';
+  const pct = b.total ? Math.round((b.done / b.total) * 100) : 0;
+  // con un'attività in corso il box diventa la sua «attività dal vivo»: la pillola scende, il box prende il colore, compare l'arco
+  const gauge = live ? `<div class="db-glow" aria-hidden="true"></div>
+    <div class="db-live" role="group" aria-label="${esc(`${pct}% delle carte di oggi fatte. In corso: ${live.title}, fino alle ${live.until}`)}">
+      <svg class="db-gauge" viewBox="0 0 200 140" aria-hidden="true">${gaugeSegments(pct).map((g) => `<path class="g-tr" d="${g.d}"/>${g.dFill ? `<path class="g-on" d="${g.dFill}"/>` : ''}`).join('')}</svg>
+      <div class="db-pct" aria-hidden="true"><b>${pct}%</b><small>carte di oggi</small><small class="db-now">${esc(live.title)} · fino alle ${esc(live.until)}</small></div>
+    </div>` : '';
+  return `<div class="day-box${b.pills.length > 8 ? ' many' : ''}${enter ? ' in' : ''}${live ? ' live' : ''}" data-k="box"${live ? ` style="--lc:${live.color}"` : ''}>
+    ${gauge}<button type="button" class="db-date" data-box="1" aria-label="${esc(`${b.n} ${b.month}, ${what}. Apri il calendario`)}"><b class="db-n">${b.n}</b><span class="db-m">${esc(b.month)}</span></button>
+    ${pills ? `<div class="db-pills" role="group" aria-label="Le carte di oggi">${pills}</div>` : ''}
+  </div>`;
+}
+
+/** L'attività in corso per il box (solo oggi, non le pause): chiave, colore, titolo, fino a quando. */
+function liveOf(v) {
+  const b = v.isToday ? v.now?.block : null;
+  if (!b || b.kind === 'rest') return null;
+  const it = state.items.find((x) => x.id === (b.itemId || b.id));
+  const pr = it?.project ? projectOf(state, it.project) : null;
+  return { key: String(b.id), title: b.title, until: b.until, color: boardColor({ itemId: it?.id || b.id, id: b.id, title: b.title, color: it?.color || null, project: pr ? { color: pr.color } : null }).hex };
+}
+
+// la sequenza del box (box piccolo → frame 13 → 19): ogni passo è una classe; la si gioca una volta per attività in corso
+const LIVE_STEPS = [0, 380, 800, 1300, 1750, 2150, 2550];
+let livePlayed = '', liveStep = 6, liveTimers = [];
+function playLive(key) {
+  const set = (n) => { liveStep = n; const el = $('#board .day-box.live'); if (el) el.dataset.step = String(n); };
+  if (key === livePlayed) { set(liveStep); return; }
+  livePlayed = key;
+  liveTimers.forEach(clearTimeout);
+  if (reduceMotion()) { set(6); return; }
+  set(-1); // prima il box piccolo di sempre, poi si allarga (frame 13)
+  liveTimers = LIVE_STEPS.map((ms, i) => setTimeout(() => set(i), ms + 450));
+}
+
+function renderBoard(v, sc, { anchor, concluded, animate }) {
+  const app = $('#app'), col = $('#collage');
+  const first = !app.classList.contains('board-mode');
+  app.classList.add('board-mode');
+  lastDayHtml = ''; // tornando alle colonne si ridisegna
+  if (boardFor !== v.day) { boardFor = v.day; bp = { x: 0, y: -24, s: bp.s }; boardKeys = new Set(); boardPills = new Set(); animate = true; }
+
+  // le voci della lavagna, nell'ordine in cui si avvicinano al centro
+  const entries = [];
+  if (v.welcome) entries.push({ key: 'welcome', w: 280, html: cardHtml({ ...v.welcome, type: 'welcome', r: 0 }, 0) });
+  if (anchor) entries.push({ key: 'now', w: 270, html: anchor });
+  for (const w of sc?.widgets || []) entries.push({ key: 'w:' + w.id, w: 230, html: sceneCardHtml(w, sc, entries.length, 0) });
+  for (const o of v.observations) entries.push({ key: 'o:' + o.id, w: 240, html: cardHtml({ ...o, type: 'obs', r: 0 }, entries.length) });
+  // vicino al box quello che resta da fare; le concluse più in là (le pillole restano in ordine di orario)
+  const onBoard = [], later = [];
+  for (const c of v.cards) {
+    if (c.type === 'pause') continue;
+    if (c.type === 'task' || c.type === 'event') {
+      onBoard.push(c);
+      const gone = concluded(c);
+      (gone ? later : entries).push({ key: c.id, ...cardSize({ ...c, sub: true }), html: boardCardHtml(c, entries.length + later.length, gone) });
+    } else entries.push({ key: (c.type === 'missed' ? 'm:' : c.type === 'unscheduled' ? 'u:' : 'x:') + (c.id || c.at || c.a), w: 230, html: cardHtml({ ...c, r: 0 }, entries.length) });
+  }
+  entries.push(...later);
+  if (!entries.length && v.emptyText) entries.push({ key: 'empty', w: 230, html: `<div class="pc note-card"><div class="pc-body"><div class="pc-desc">${esc(v.emptyText)}</div></div></div>` });
+
+  const live = liveOf(v);
+  const box = dayBox(v.day, onBoard);
+  if (live && !box.pills.some((p) => p.key === live.key)) { // al suo posto nell'ordine della giornata
+    const nowHM = fmtMin(nowMin()), at = onBoard.findIndex((c) => (c.start || '') > nowHM);
+    box.pills.splice(at < 0 ? box.pills.length : onBoard.slice(0, at).filter((c) => c.type === 'task' || c.type === 'event').length, 0, { key: live.key, color: live.color, done: false, title: live.title });
+    box.total++;
+  } // l'attività in corso ha sempre la sua pillola
+  const freshPills = new Set(boardPills.size ? box.pills.map((p) => p.key).filter((k) => !boardPills.has(k)) : []);
+  const html = `<div class="board" id="board" aria-label="${esc(`Lavagna del ${box.n} ${box.month}`)}"><div class="board-plane" id="board-plane">${dayBoxHtml(box, v, freshPills, animate, live)}${entries.map((e) => `<div class="bw${animate || (boardKeys.size && !boardKeys.has(e.key)) ? ' in' : ''}" data-k="${esc(e.key)}" style="width:${e.w}px;${e.h ? `height:${e.h}px;` : ''}--i:${entries.indexOf(e)}">${e.html}</div>`).join('')}</div></div>`;
+  if (!animate && !first && html === lastBoardHtml && col.querySelector('#board')) return;
+  lastBoardHtml = html;
+  col.innerHTML = html;
+  fillImages(col);
+  if (live) playLive(live.key); else livePlayed = '';
+  boardKeys = new Set(entries.map((e) => e.key));
+  boardPills = new Set(box.pills.map((p) => p.key));
+
+  // misura, disponi, posiziona
+  const board = $('#board');
+  const vw = board.clientWidth || innerWidth, vh = board.clientHeight || innerHeight;
+  const boxEl = col.querySelector('.day-box');
+  const bsz = { w: boxEl.offsetWidth || 223, h: boxEl.offsetHeight || 201 };
+  const items = [...col.querySelectorAll('.bw')].map((el) => ({ key: el.dataset.k, el, w: el.offsetWidth, h: el.offsetHeight }));
+  const { rects, box: br, bounds } = layoutBoard(items, { box: bsz, gap: 14, aspect: Math.min(2, Math.max(0.5, vw / Math.max(1, vh))) });
+  boxEl.style.left = `${br.x}px`; boxEl.style.top = `${br.y}px`;
+  for (const it of items) { const r = rects[it.key]; it.el.style.left = `${r.x}px`; it.el.style.top = `${r.y}px`; }
+  boardBounds = bounds;
+  applyPan();
+}
+
+/** Applica spostamento e zoom; i puntini dello sfondo seguono la lavagna. */
+function applyPan(smooth = false) {
+  const board = $('#board'), plane = $('#board-plane');
+  if (!board || !plane) return;
+  const view = { w: board.clientWidth, h: board.clientHeight };
+  if (boardBounds) bp = clampPan(bp, boardBounds, view);
+  plane.style.transition = smooth && !reduceMotion() ? 'transform .5s cubic-bezier(.22,1,.36,1)' : '';
+  plane.style.transform = `translate(${(view.w / 2 + bp.x).toFixed(1)}px, ${(view.h / 2 + bp.y).toFixed(1)}px) scale(${bp.s.toFixed(3)})`;
+  const g = 22 * bp.s;
+  board.style.backgroundSize = `${g}px ${g}px`;
+  board.style.backgroundPosition = `${(view.w / 2 + bp.x) % g}px ${(view.h / 2 + bp.y) % g}px`;
+  $('#board-home').hidden = Math.hypot(bp.x, bp.y + 24) < 160 && Math.abs(bp.s - 1) < 0.05;
+}
+
+/** Porta una voce della lavagna al centro dello schermo. */
+function panTo(el) {
+  if (!el) return;
+  const x = parseFloat(el.style.left) + el.offsetWidth / 2, y = parseFloat(el.style.top) + el.offsetHeight / 2;
+  bp = { ...bp, x: -x * bp.s, y: -y * bp.s - 24 };
+  applyPan(true);
+}
+
+function bindBoard() {
+  const col = $('#collage');
+  const pts = new Map();
+  let g = null, moved = false, raf = 0;
+  const on = () => mode === 'day' && boardMode() && $('#board');
+  const zoomAt = (s, mx, my, base = bp) => {
+    const r = $('#board').getBoundingClientRect();
+    const cx = mx - r.left - r.width / 2, cy = my - r.top - r.height / 2;
+    const ns = Math.min(BOARD_S.max, Math.max(BOARD_S.min, s));
+    bp = { s: ns, x: cx - ((cx - base.x) * ns) / base.s, y: cy - ((cy - base.y) * ns) / base.s };
+    applyPan();
+  };
+  col.addEventListener('pointerdown', (e) => {
+    if (!on() || composing || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    cancelAnimationFrame(raf);
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) { g = { x0: e.clientX, y0: e.clientY, px: bp.x, py: bp.y, pan: false, lx: e.clientX, ly: e.clientY, lt: performance.now(), vx: 0, vy: 0 }; moved = false; }
+    else if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      g = { pinch: true, d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, base: { ...bp }, want: bp.s };
+      moved = true;
+    }
+  });
+  col.addEventListener('pointermove', (e) => {
+    if (!g || !pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (dragging()) return; // una carta sollevata si muove da sola
+    if (g.pinch) {
+      if (pts.size < 2) return;
+      const [a, b] = [...pts.values()];
+      g.want = g.base.s * (Math.hypot(a.x - b.x, a.y - b.y) / g.d0);
+      zoomAt(g.want, (a.x + b.x) / 2, (a.y + b.y) / 2, g.base);
+      return;
+    }
+    const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+    if (!g.pan && Math.hypot(dx, dy) > 8) { g.pan = true; moved = true; col.classList.add('panning'); }
+    if (!g.pan) return;
+    const now = performance.now(), dt = Math.max(1, now - g.lt);
+    g.vx = g.vx * 0.7 + ((e.clientX - g.lx) / dt) * 0.3; g.vy = g.vy * 0.7 + ((e.clientY - g.ly) / dt) * 0.3;
+    g.lx = e.clientX; g.ly = e.clientY; g.lt = now;
+    bp = { ...bp, x: g.px + dx, y: g.py + dy };
+    applyPan();
+  });
+  const up = (e) => {
+    if (!pts.delete(e.pointerId) || !g) return;
+    if (g.pinch) {
+      if (pts.size === 1) { const [p] = [...pts.values()]; const want = g.want; g = { x0: p.x, y0: p.y, px: bp.x, py: bp.y, pan: true, lx: p.x, ly: p.y, lt: performance.now(), vx: 0, vy: 0, want }; return; }
+      if (g.want < BOARD_S.min * 0.8) openOverview(); // stringendo oltre il minimo si passa al calendario
+      g = null;
+      return;
+    }
+    if (pts.size) return;
+    col.classList.remove('panning');
+    if (g.pan && !reduceMotion() && performance.now() - g.lt < 80) { // un po' di inerzia
+      let vx = g.vx * 16, vy = g.vy * 16;
+      const step = () => { vx *= 0.92; vy *= 0.92; bp = { ...bp, x: bp.x + vx, y: bp.y + vy }; applyPan(); if (Math.hypot(vx, vy) > 0.4) raf = requestAnimationFrame(step); };
+      raf = requestAnimationFrame(step);
+    }
+    g = null;
+  };
+  col.addEventListener('pointerup', up);
+  col.addEventListener('pointercancel', up);
+  // dopo uno spostamento il dito che si alza non apre la carta
+  col.addEventListener('click', (e) => { if (moved && on()) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
+  col.addEventListener('wheel', (e) => {
+    if (!on()) return;
+    e.preventDefault();
+    if (e.ctrlKey) zoomAt(bp.s * Math.exp(-e.deltaY / 200), e.clientX, e.clientY);
+    else { bp = { ...bp, x: bp.x - e.deltaX, y: bp.y - e.deltaY }; applyPan(); }
+  }, { passive: false });
+  // da tastiera: la carta che prende il focus viene in vista
+  col.addEventListener('focusin', (e) => {
+    if (!on() || moved) return;
+    const w = e.target.closest('.bw, .day-box');
+    if (!w) return;
+    const r = w.getBoundingClientRect(), vb = $('#board').getBoundingClientRect();
+    if (r.left < vb.left + 8 || r.right > vb.right - 8 || r.top < vb.top + 70 || r.bottom > vb.bottom - 110) panTo(w);
+  });
+  // il box: la data apre il calendario, una pillola porta alla sua carta
+  col.addEventListener('click', (e) => {
+    if (!on()) return;
+    if (e.target.closest('[data-box]')) { e.stopPropagation(); openOverview(); return; }
+    const p = e.target.closest('[data-pill]');
+    if (p) {
+      e.stopPropagation();
+      const w = col.querySelector(`.bw[data-k="${CSS.escape(p.dataset.pill)}"]`);
+      panTo(w);
+      const card = w?.querySelector('.bc');
+      if (card) { card.classList.remove('ping'); void card.offsetWidth; card.classList.add('ping'); }
+    }
+  });
+  $('#board-home').addEventListener('click', () => { bp = { x: 0, y: -24, s: 1 }; applyPan(true); });
+  addEventListener('resize', () => { if (on()) applyPan(); });
 }
 
 // ---------------------------------------------------------------- UI generativa (genui.js)
@@ -1331,7 +1579,7 @@ function bindSwipes() {
   // giorno: scorri a sinistra = giorno dopo, a destra = giorno prima
   const col = $('#collage');
   track($('#day-scroll'), {
-    start: (e) => mode === 'day' && !composing && !e.target.closest('textarea, input, .plus-menu'),
+    start: (e) => mode === 'day' && !composing && !boardMode() && !e.target.closest('textarea, input, .plus-menu'),
     move: (e, dx, dy, dir) => { if (dragging()) return; if (dir === 'h') { col.style.transition = 'none'; col.style.transform = `translateX(${dx * 0.35}px)`; col.style.opacity = String(1 - Math.min(0.5, Math.abs(dx) / 600)); } },
     end: (dx, dy, dir) => {
       col.style.transition = ''; col.style.transform = ''; col.style.opacity = '';
@@ -1421,7 +1669,7 @@ function bindPinch() {
   document.addEventListener('gesturestart', (e) => { if (active) e.preventDefault(); });
   document.addEventListener('gesturechange', (e) => { if (active) e.preventDefault(); });
   app.addEventListener('touchstart', (e) => {
-    if (e.touches.length !== 2 || overlay()) return;
+    if (e.touches.length !== 2 || overlay() || (mode === 'day' && boardMode())) return;
     startD = dist(e.touches);
     scale = 1;
     active = true;
@@ -2560,6 +2808,7 @@ function settingsLookHtml() {
   const goal = sc?.goalId ? state.goals.find((g) => g.id === sc.goalId) : null;
   return `<div class="group"><h2>Aspetto</h2>
     <div class="card">
+      <div class="row"><span class="lbl">Giorno a lavagna<small>il box del giorno al centro e le carte intorno; spenta, le carte in colonna</small></span>${sw(U.board !== false, 'ui-board', 'Giorno a lavagna')}</div>
       <div class="row"><span class="lbl">Si adatta a cosa fai<small>sfondo, motivo e carte cambiano con l'obiettivo e il momento</small></span>${sw(U.adaptive !== false, 'ui-adaptive', 'Si adatta a cosa fai')}</div>
       ${native.isNative() ? `<div class="row"><span class="lbl">Promemoria<small>al massimo uno al giorno: la prima sessione, 5 minuti prima</small></span>${sw(!!state.settings.reminders, 'ui-reminders', 'Promemoria')}</div>` : ''}
       ${U.adaptive !== false ? `
@@ -3179,8 +3428,8 @@ function bind() {
     if (tt && (/^cl-/.test(tt.id) || tt.dataset.clRevoke)) cloudClick(tt.id, tt);
     if (tt && (/^dm-/.test(tt.id) || tt.dataset.dm)) directClick(tt.dataset.dm || tt.id, tt);
     if (t.matches?.('input[data-copy]')) { t.select(); navigator.clipboard?.writeText(t.value).then(() => toast('Copiato')).catch(() => {}); }
-    if (tt?.id === 'ui-adaptive' || tt?.id === 'ui-motif') {
-      const k = tt.id === 'ui-adaptive' ? 'adaptive' : 'motif';
+    if (tt?.id === 'ui-adaptive' || tt?.id === 'ui-motif' || tt?.id === 'ui-board') {
+      const k = tt.id === 'ui-adaptive' ? 'adaptive' : tt.id === 'ui-board' ? 'board' : 'motif';
       commit('Aspetto', () => { const U = state.prefs.ui || {}; state.prefs.ui = { ...U, [k]: U[k] === false }; });
     }
     if (tt?.id === 'ui-reminders') {
@@ -3258,6 +3507,7 @@ function bind() {
   bindFocus();
   bindPinch();
   bindSwipes();
+  bindBoard();
   bindCards($('#collage'), { canStart: () => mode === 'day' && !composing, scroller: $('#day-scroll') });
   for (const sc of ['#day-scroll', '#cal-scroll', '#sum-scroll', '#rc-scroll']) $(sc).addEventListener('scroll', glowSoon, { passive: true });
   addEventListener('resize', glowSoon);
