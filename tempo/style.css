@@ -1339,3 +1339,65 @@ body.kb .ed-actions { padding-bottom: 8px; }
   .day-box.live *, .db-glow { transition: none !important; }
 }
 .day-box.live .db-pill, .day-box.live.in .db-pill { animation: none; }
+
+/* ---------------------------------------------------------------- lavagna secondo iOS 27
+   Liquid Glass di iOS 27: il vetro sfoca di più il contenuto, ha un bordo scurito e un riflesso più chiaro;
+   sotto i comandi che galleggiano in alto c'è una fascia uniforme che tiene leggibile; Riduci trasparenza
+   e Aumenta contrasto rendono il vetro pieno. Le carte dispongono i loro elementi secondo la misura. */
+:root { --ease-ios: linear(0, 0.06 2%, 0.24 5%, 0.5 9%, 0.74 14%, 0.9 19%, 0.99 25%, 1.03 31%, 1.04 37%, 1.03 45%, 1.01 58%, 1 75%, 1);
+  --glass-edge: inset 0 0 0 0.5px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.08); }
+#app.board-mode .topbar .round, #app.board-mode .bar-row {
+  background: color-mix(in srgb, #1C1D21 52%, transparent); color: #F7F8FC;
+  -webkit-backdrop-filter: blur(30px) saturate(190%) brightness(1.05); backdrop-filter: blur(30px) saturate(190%) brightness(1.05);
+  box-shadow: var(--glass-edge), 0 8px 24px rgba(0, 0, 0, 0.35); }
+#app.board-mode .bar-row textarea { color: #F7F8FC; }
+#app.board-mode .bar-row textarea::placeholder { color: rgba(247, 248, 252, 0.6); }
+/* la fascia sotto i comandi in alto e sotto la barra (scroll edge effect) */
+#app.board-mode .day-scroll::before, #app.board-mode .day-scroll::after { content: ""; position: absolute; left: 0; right: 0; z-index: var(--z-above); pointer-events: none; }
+#app.board-mode .day-scroll::before { top: 0; height: calc(var(--safe-t) + 76px); background: linear-gradient(#0B0C0F 0%, color-mix(in srgb, #0B0C0F 70%, transparent) 55%, transparent); }
+#app.board-mode .day-scroll::after { bottom: 0; height: calc(var(--safe-b) + var(--bar-h) + 40px); background: linear-gradient(transparent, color-mix(in srgb, #0B0C0F 75%, transparent) 60%, #0B0C0F); }
+.day-box { box-shadow: var(--glass-edge), 0 4px 40px rgba(255, 255, 255, 0.22), 0 18px 40px rgba(0, 0, 0, 0.45); -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%); }
+.bc { box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 12px 28px rgba(0, 0, 0, 0.4); border-color: rgba(255, 255, 255, 0.2); }
+
+/* chiaro */
+:root[data-theme="light"] #app.board-mode .topbar .round, :root[data-theme="light"] #app.board-mode .bar-row { background: color-mix(in srgb, #FFFFFF 58%, transparent); color: #101110; box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.18), inset 0 1px 0 #FFFFFF, 0 8px 24px rgba(0, 0, 0, 0.12); }
+:root[data-theme="light"] #app.board-mode .bar-row textarea { color: #101110; }
+:root[data-theme="light"] #app.board-mode .bar-row textarea::placeholder { color: rgba(16, 17, 16, 0.55); }
+:root[data-theme="light"] #app.board-mode .day-scroll::before { background: linear-gradient(#ECECEA 0%, color-mix(in srgb, #ECECEA 70%, transparent) 55%, transparent); }
+:root[data-theme="light"] #app.board-mode .day-scroll::after { background: linear-gradient(transparent, color-mix(in srgb, #ECECEA 75%, transparent) 60%, #ECECEA); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) #app.board-mode .topbar .round, :root:not([data-theme="dark"]) #app.board-mode .bar-row { background: color-mix(in srgb, #FFFFFF 58%, transparent); color: #101110; box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.18), inset 0 1px 0 #FFFFFF, 0 8px 24px rgba(0, 0, 0, 0.12); }
+  :root:not([data-theme="dark"]) #app.board-mode .bar-row textarea { color: #101110; }
+  :root:not([data-theme="dark"]) #app.board-mode .bar-row textarea::placeholder { color: rgba(16, 17, 16, 0.55); }
+  :root:not([data-theme="dark"]) #app.board-mode .day-scroll::before { background: linear-gradient(#ECECEA 0%, color-mix(in srgb, #ECECEA 70%, transparent) 55%, transparent); }
+  :root:not([data-theme="dark"]) #app.board-mode .day-scroll::after { background: linear-gradient(transparent, color-mix(in srgb, #ECECEA 75%, transparent) 60%, #ECECEA); }
+}
+
+/* movimento: molla di sistema per ingresso, spostamenti e pillole */
+.bw.in { animation-timing-function: var(--ease-ios); animation-duration: 0.8s; }
+.bw.flip { transition: transform 0.65s var(--ease-ios); }
+.board-plane > .bw { transform-origin: 50% 50%; }
+.db-pill { transition: transform 0.5s var(--ease-ios), background 0.35s, opacity 0.35s, flex-basis 0.5s var(--ease-ios); }
+.bc { transition: transform 0.4s var(--ease-ios), box-shadow 0.25s, filter 0.3s; }
+.bc:active { transform: scale(0.96); }
+
+/* la carta dispone i suoi elementi secondo la misura che ha (container queries) */
+.board-plane > .bw.sz { container-type: size; } /* solo le carte con misura fissa: le altre si misurano dal contenuto */
+.bc { border-radius: clamp(30px, 26cqmin, 44px); }
+@container (max-height: 124px) { .bc-sub { display: none; } .bc-title { -webkit-line-clamp: 2; } }
+@container (min-height: 150px) { .bc-title { font-size: 17px; line-height: 21px; -webkit-line-clamp: 3; } .bc-txt { gap: 5px; } }
+@container (min-width: 200px) and (min-height: 150px) { .bc { padding: 14px; } .bc-title { font-size: 19px; line-height: 23px; letter-spacing: -0.35px; } .bc-sub { font-size: 14px; line-height: 18px; } }
+@container (max-width: 150px) { .bc-time { padding: 3px 7px; } .bc-txt { padding: 0 2px 2px; } }
+
+/* accessibilità: vetro pieno con Riduci trasparenza, bordi netti con Aumenta contrasto */
+@media (prefers-reduced-transparency: reduce) {
+  #app.board-mode .topbar .round, #app.board-mode .bar-row, .day-box { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  #app.board-mode .topbar .round, #app.board-mode .bar-row { background: #1C1D21; }
+  .day-box { background: #2A2B2E; }
+}
+@media (prefers-contrast: more) {
+  .bc { border: 2px solid rgba(0, 0, 0, 0.6); }
+  .bc-sub, .bc.done .bc-title { opacity: 0.85; }
+  .day-box, #app.board-mode .topbar .round, #app.board-mode .bar-row { box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.7); }
+}
+@media (prefers-reduced-motion: reduce) { .bw.flip, .bc, .db-pill { transition: none; } }

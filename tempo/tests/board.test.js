@@ -49,8 +49,43 @@ test('dayBox: una pillola per attività e impegno, nell\'ordine, con le fatte', 
 test('cardSize: dentro i limiti anche con titoli lunghissimi', () => {
   for (const t of ['', 'x', 'a'.repeat(300)]) {
     const s = cardSize({ id: t, title: t });
-    assert.ok(s.w >= 140 && s.w <= 250 && s.h >= 112 && s.h <= 178, JSON.stringify(s));
+    assert.ok(s.w >= 132 && s.w <= 250 && s.h >= 108 && s.h <= 184, JSON.stringify(s));
   }
+});
+
+test('cardSize: due ore sono più grandi di un quarto d\'ora, conclusa più piccola, impegno più largo', () => {
+  const area = (s) => s.w * s.h;
+  const base = { id: 'same', title: 'Lavoro' };
+  assert.ok(area(cardSize({ ...base, minutes: 120 })) > area(cardSize({ ...base, minutes: 15 })));
+  assert.ok(area(cardSize({ ...base, minutes: 120, done: true })) < area(cardSize({ ...base, minutes: 120 })));
+  const ev = cardSize({ ...base, type: 'event', start: '09:00', end: '10:00' });
+  assert.ok(ev.w > ev.h);
+});
+
+test('layoutBoard: le carte già sulla lavagna restano dove sono, le nuove trovano posto', () => {
+  const items = Array.from({ length: 8 }, (_, i) => ({ key: 'k' + i, w: 150, h: 130 }));
+  const a = layoutBoard(items, { aspect: 0.5 });
+  const more = [{ key: 'nuova', w: 150, h: 130 }, ...items]; // la nuova arriva prima: di solito spingerebbe tutte
+  const b = layoutBoard(more, { aspect: 0.5, prev: a.rects });
+  for (const it of items) assert.deepEqual(b.rects[it.key], a.rects[it.key], `${it.key} si è spostata`);
+  assert.ok(b.rects.nuova);
+});
+
+test('layoutBoard: se il box cresce, chi non entra più cerca un altro posto senza sovrapporsi', () => {
+  const items = Array.from({ length: 8 }, (_, i) => ({ key: 'k' + i, w: 150, h: 130 }));
+  const a = layoutBoard(items, { aspect: 0.5 });
+  const b = layoutBoard(items, { aspect: 0.5, prev: a.rects, box: { w: 300, h: 232 } });
+  const all = [b.box, ...items.map((it) => b.rects[it.key])];
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) assert.ok(!overlap(all[i], all[j]), `${i} e ${j}`);
+});
+
+test('layoutBoard: una carta si mette accanto a quella che la precede nella giornata', () => {
+  const items = Array.from({ length: 10 }, (_, i) => ({ key: 'k' + i, w: 150, h: 130, near: i ? 'k' + (i - 1) : null }));
+  const { rects } = layoutBoard(items, { aspect: 0.5 });
+  const c = (r) => [r.x + r.w / 2, r.y + r.h / 2];
+  const d = (a, b) => Math.hypot(c(a)[0] - c(b)[0], c(a)[1] - c(b)[1]);
+  const steps = items.slice(1).map((it, i) => d(rects[it.key], rects['k' + i]));
+  assert.ok(steps.reduce((x, y) => x + y, 0) / steps.length < 300, `in media ${Math.round(steps.reduce((x, y) => x + y, 0) / steps.length)} px tra una carta e la successiva`);
 });
 
 test('clampPan: la lavagna non si perde fuori dallo schermo', () => {

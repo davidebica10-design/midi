@@ -33,38 +33,70 @@ export function boardColor(c) {
   return { hex, ink: isLight(hex) ? 'dark' : 'light' };
 }
 
-/** Misura di una carta attività: cresce con il titolo, varia un poco per carta, così la lavagna non è una griglia. */
+/**
+ * Misura di una carta: dice qualcosa. Più dura, più è grande (15 min piccola, 2 ore e oltre grande);
+ * gli impegni sono più larghi che alti, le attività più quadrate; importante = un gradino in più;
+ * conclusa = più piccola. Un po' di varietà per carta, così la lavagna non è una griglia.
+ */
 export function cardSize(c) {
   const h = hashOf(c?.id || c?.title || '');
   const len = String(c?.title || '').length;
-  const w = Math.min(250, Math.max(140, 118 + len * 6 + (h % 5) * 8));
-  const hh = Math.min(178, Math.max(112, 112 + ((h >> 3) % 6) * 12 + (c?.sub ? 6 : 0)));
-  return { w, h: hh };
+  const min = Math.max(5, Number(c?.minutes) || (c?.start && c?.end ? toMin(c.end) - toMin(c.start) : 30));
+  let k = Math.min(1, Math.max(0, Math.log2(min / 15) / 3)); // 15' → 0, 2 h → 1
+  if (c?.important) k = Math.min(1, k + 0.25);
+  if (c?.done || c?.gone) k = Math.max(0, k - 0.35);
+  const event = c?.type === 'event';
+  const jitter = (h % 5) * 6;
+  let w = 138 + k * 84 + (event ? 28 : 0) + jitter;
+  let hh = 112 + k * 62 + ((h >> 3) % 3) * 8 - (event ? 8 : 0);
+  w = Math.max(w, Math.min(250, 104 + len * 6.4)); // il titolo deve starci su due righe
+  return { w: Math.round(Math.min(250, Math.max(132, w))), h: Math.round(Math.min(184, Math.max(108, hh))) };
 }
+const toMin = (hm) => { const [a, b] = String(hm).split(':').map(Number); return (a || 0) * 60 + (b || 0); };
 
 const hit = (a, b, gap) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
 
 /**
- * Dispone le carte intorno al box centrale (centrato in 0,0), la prima la più vicina.
- * items: [{ key, w, h }]; restituisce { rects: { [key]: {x,y,w,h} }, box, bounds }.
+ * Dispone le carte intorno al box (centrato in 0,0).
+ * items: [{ key, w, h, near? }] in ordine di importanza; `near` è la chiave della carta che viene prima
+ * nella giornata: la carta le si mette accanto, così la giornata si legge come un percorso intorno al box.
+ * `prev` ({ [key]: rect }): le carte già sulla lavagna restano dove sono, se il posto è ancora libero
+ * (niente salti a ogni aggiornamento); solo le nuove, o quelle che non entrano più, cercano un posto.
  * `aspect` > 1 allarga la lavagna in orizzontale, < 1 la allunga in verticale (telefono).
  */
-export function layoutBoard(items, { box = { w: 223, h: 201 }, gap = 14, aspect = 1 } = {}) {
+export function layoutBoard(items, { box = { w: 223, h: 201 }, gap = 14, aspect = 1, prev = null } = {}) {
   const center = { x: -box.w / 2, y: -box.h / 2, w: box.w, h: box.h };
   const placed = [center];
   const rects = {};
-  const cost = (x, y, w, h) => { const cx = x + w / 2, cy = y + h / 2; return Math.hypot(cx / Math.sqrt(aspect), cy * Math.sqrt(aspect)); };
+  const free = (r) => !placed.some((p) => hit(r, p, gap - 0.5));
+  const sx = Math.sqrt(aspect);
+  const mid = (r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
+  // 1. quelle che restano al loro posto
+  const todo = [];
   for (const it of items) {
     const w = Math.max(40, Math.round(it.w)), h = Math.max(40, Math.round(it.h));
+    const p = prev?.[it.key];
+    const r = p ? { x: Math.round(p.x + (p.w - w) / 2), y: Math.round(p.y + (p.h - h) / 2), w, h } : null; // cambia misura dal centro
+    if (r && free(r)) { placed.push(r); rects[it.key] = r; } else todo.push({ ...it, w, h });
+  }
+  // 2. le altre: vicino al box e a chi le precede nella giornata
+  for (const it of todo) {
+    const { w, h } = it;
+    const anchor = it.near && rects[it.near] ? mid(rects[it.near]) : null;
+    const cost = (x, y) => {
+      const cx = x + w / 2, cy = y + h / 2;
+      const c0 = Math.hypot(cx / sx, cy * sx);
+      return anchor ? c0 * 0.7 + Math.hypot(cx - anchor.x, cy - anchor.y) * 0.3 : c0;
+    };
     let best = null;
     for (const r of placed) {
       const xs = [r.x - gap - w, r.x + r.w + gap, r.x, r.x + r.w - w, r.x + (r.w - w) / 2];
       const ys = [r.y - gap - h, r.y + r.h + gap, r.y, r.y + r.h - h, r.y + (r.h - h) / 2];
       for (const x of xs) for (const y of ys) {
         const cand = { x: Math.round(x), y: Math.round(y), w, h };
-        const k = cost(cand.x, cand.y, w, h);
+        const k = cost(cand.x, cand.y);
         if (best && k >= best.k) continue;
-        if (placed.some((p) => hit(cand, p, gap - 0.5))) continue;
+        if (!free(cand)) continue;
         best = { ...cand, k };
       }
     }

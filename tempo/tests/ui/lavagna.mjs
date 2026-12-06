@@ -78,7 +78,7 @@ const misure = (page) => page.evaluate(() => {
   const r = (el) => { const b = el.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; };
   const box = document.querySelector('.day-box');
   const ws = [...document.querySelectorAll('#board .bw')];
-  const rects = [box, ...ws].map(r);
+  const rects = [box, ...ws.map((w) => w.firstElementChild || w)].map(r); // il contenuto, non il contenitore: un contenitore schiacciato nasconderebbe le sovrapposizioni
   let overlap = 0;
   for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
     const a = rects[i], b = rects[j];
@@ -122,9 +122,14 @@ for (const scheme of ['dark', 'light']) {
   const target = await page.$('.bc:not(.done) .bc-check');
   await target.scrollIntoViewIfNeeded().catch(() => {});
   const id = await target.getAttribute('data-check');
+  const posti = () => page.evaluate((k) => Object.fromEntries([...document.querySelectorAll('#board .bw')].filter((w) => w.dataset.k !== k).map((w) => [w.dataset.k, w.style.left + ',' + w.style.top])), id);
+  const prima = await posti();
   await page.evaluate((k) => { const w = document.querySelector(`.bw[data-k="${k}"]`); w && w.querySelector('.bc-check').click(); }, id);
   await quieta(page);
   const m3 = await misure(page);
+  const dopo = await posti();
+  const fermi = Object.keys(prima).filter((k) => k !== 'now' && dopo[k] === prima[k]).length, tot = Object.keys(prima).filter((k) => k !== 'now').length;
+  check(fermi >= tot - 1, `${s}: concludere una carta doveva lasciare le altre al loro posto (${fermi} di ${tot} ferme)`);
   check(m3.done === 3 && m3.pillsDone === 3 && !m3.sheet, `${s}: la spunta doveva concludere senza aprire il foglio (${m3.done} fatte, ${m3.pillsDone} pillole, foglio ${m3.sheet})`);
 
   // la pillola porta alla carta, il tocco sulla carta apre il foglio

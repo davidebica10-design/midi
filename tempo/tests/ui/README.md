@@ -44,7 +44,7 @@ Come gli altri: fuori da `npm test`, Playwright cercato a runtime, «saltato» c
 
 ## Prova della lavagna
 
-`lavagna.mjs` apre la vista del giorno a lavagna (390x844, chiaro e scuro) con dieci carte inventate e controlla: il box al centro con «10 Dicembre» e una pillola per carta (le fatte più tenui), nessuna sovrapposizione tra carte e box, spunte da 44 px, trascinamento che sposta la lavagna senza aprire carte, «Torna al giorno», spunta che conclude e aggiorna la pillola, tocco sulla carta che apre il foglio, tocco sul box che apre il calendario, spegnimento nelle Impostazioni che riporta le colonne. Con un'attività in corso: la sequenza del box (box piccolo, pillola che scende, data in basso a destra, colore, arco) gioca una volta sola e finisce con l'arco; con movimento ridotto va subito all'ultimo passo.
+`lavagna.mjs` apre la vista del giorno a lavagna (390x844, chiaro e scuro) con dieci carte inventate e controlla: il box al centro con «10 Dicembre» e una pillola per carta (le fatte più tenui), nessuna sovrapposizione tra carte e box, spunte da 44 px, trascinamento che sposta la lavagna senza aprire carte, «Torna al giorno», spunta che conclude e aggiorna la pillola lasciando le altre carte al loro posto, tocco sulla carta che apre il foglio, tocco sul box che apre il calendario, spegnimento nelle Impostazioni che riporta le colonne. Con un'attività in corso: la sequenza del box (box piccolo, pillola che scende, data in basso a destra, colore, arco) gioca una volta sola e finisce con l'arco; con movimento ridotto va subito all'ultimo passo.
 
 `stati.mjs`, `guasti.mjs` e `inviti.mjs` provano le colonne: i loro dati hanno la lavagna spenta.
 

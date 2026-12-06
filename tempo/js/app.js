@@ -913,7 +913,7 @@ function renderDayView(animate, opts = {}) {
 // le carte intorno, la più vicina è la prima. Si sposta con un dito, si ingrandisce con due.
 const boardMode = () => state.prefs.ui?.board !== false;
 const BOARD_S = { min: 0.5, max: 1.6 };
-let bp = { x: 0, y: -24, s: 1 }, boardBounds = null, boardFor = '', boardKeys = new Set(), boardPills = new Set(), lastBoardHtml = '';
+let bp = { x: 0, y: -24, s: 1 }, boardRects = {}, boardBounds = null, boardFor = '', boardKeys = new Set(), boardPills = new Set(), lastBoardHtml = '';
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function boardCardHtml(c, i, gone) {
@@ -977,7 +977,7 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
   const first = !app.classList.contains('board-mode');
   app.classList.add('board-mode');
   lastDayHtml = ''; // tornando alle colonne si ridisegna
-  if (boardFor !== v.day) { boardFor = v.day; bp = { x: 0, y: -24, s: bp.s }; boardKeys = new Set(); boardPills = new Set(); animate = true; }
+  if (boardFor !== v.day) { boardFor = v.day; bp = { x: 0, y: homeY(), s: bp.s }; boardKeys = new Set(); boardPills = new Set(); boardRects = {}; animate = true; }
 
   // le voci della lavagna, nell'ordine in cui si avvicinano al centro
   const entries = [];
@@ -986,13 +986,16 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
   for (const w of sc?.widgets || []) entries.push({ key: 'w:' + w.id, w: 230, html: sceneCardHtml(w, sc, entries.length, 0) });
   for (const o of v.observations) entries.push({ key: 'o:' + o.id, w: 240, html: cardHtml({ ...o, type: 'obs', r: 0 }, entries.length) });
   // vicino al box quello che resta da fare; le concluse più in là (le pillole restano in ordine di orario)
+  // ogni carta si mette accanto a quella che la precede nella giornata (near): un percorso intorno al box
   const onBoard = [], later = [];
+  let prevKey = null;
   for (const c of v.cards) {
     if (c.type === 'pause') continue;
     if (c.type === 'task' || c.type === 'event') {
       onBoard.push(c);
       const gone = concluded(c);
-      (gone ? later : entries).push({ key: c.id, ...cardSize({ ...c, sub: true }), html: boardCardHtml(c, entries.length + later.length, gone) });
+      (gone ? later : entries).push({ key: c.id, gone, near: prevKey, ...cardSize({ ...c, gone }), html: boardCardHtml(c, entries.length + later.length, gone) });
+      prevKey = c.id;
     } else entries.push({ key: (c.type === 'missed' ? 'm:' : c.type === 'unscheduled' ? 'u:' : 'x:') + (c.id || c.at || c.a), w: 230, html: cardHtml({ ...c, r: 0 }, entries.length) });
   }
   entries.push(...later);
@@ -1006,7 +1009,7 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
     box.total++;
   } // l'attività in corso ha sempre la sua pillola
   const freshPills = new Set(boardPills.size ? box.pills.map((p) => p.key).filter((k) => !boardPills.has(k)) : []);
-  const html = `<div class="board" id="board" aria-label="${esc(`Lavagna del ${box.n} ${box.month}`)}"><div class="board-plane" id="board-plane">${dayBoxHtml(box, v, freshPills, animate, live)}${entries.map((e) => `<div class="bw${animate || (boardKeys.size && !boardKeys.has(e.key)) ? ' in' : ''}" data-k="${esc(e.key)}" style="width:${e.w}px;${e.h ? `height:${e.h}px;` : ''}--i:${entries.indexOf(e)}">${e.html}</div>`).join('')}</div></div>`;
+  const html = `<div class="board" id="board" aria-label="${esc(`Lavagna del ${box.n} ${box.month}`)}"><div class="board-plane" id="board-plane">${dayBoxHtml(box, v, freshPills, animate, live)}${entries.map((e) => `<div class="bw${e.h ? ' sz' : ''}${animate || (boardKeys.size && !boardKeys.has(e.key)) ? ' in' : ''}" data-k="${esc(e.key)}" style="width:${e.w}px;${e.h ? `height:${e.h}px;` : ''}--i:${entries.indexOf(e)}">${e.html}</div>`).join('')}</div></div>`;
   if (!animate && !first && html === lastBoardHtml && col.querySelector('#board')) return;
   lastBoardHtml = html;
   col.innerHTML = html;
@@ -1020,13 +1023,41 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
   const vw = board.clientWidth || innerWidth, vh = board.clientHeight || innerHeight;
   const boxEl = col.querySelector('.day-box');
   const bsz = { w: boxEl.offsetWidth || 223, h: boxEl.offsetHeight || 201 };
-  const items = [...col.querySelectorAll('.bw')].map((el) => ({ key: el.dataset.k, el, w: el.offsetWidth, h: el.offsetHeight }));
-  const { rects, box: br, bounds } = layoutBoard(items, { box: bsz, gap: 14, aspect: Math.min(2, Math.max(0.5, vw / Math.max(1, vh))) });
+  const byKey = new Map(entries.map((e) => [e.key, e]));
+  const items = [...col.querySelectorAll('.bw')].map((el) => { const e = byKey.get(el.dataset.k) || {}; return { key: el.dataset.k, el, w: el.offsetWidth, h: el.offsetHeight, near: e.near, gone: !!e.gone }; });
+  // le carte che c'erano restano al loro posto, salvo quelle appena concluse o riaperte (cambiano zona)
+  const prev = {};
+  for (const it of items) { const p = boardRects[it.key]; if (p && p.gone === it.gone) prev[it.key] = p; }
+  const area = visibleArea(board);
+  const { rects, box: br, bounds } = layoutBoard(items, { box: bsz, gap: 14, prev, aspect: Math.min(2, Math.max(0.45, area.w / Math.max(1, area.h))) });
   boxEl.style.left = `${br.x}px`; boxEl.style.top = `${br.y}px`;
-  for (const it of items) { const r = rects[it.key]; it.el.style.left = `${r.x}px`; it.el.style.top = `${r.y}px`; }
+  const moved = [];
+  for (const it of items) {
+    const r = rects[it.key], old = boardRects[it.key];
+    it.el.style.left = `${r.x}px`; it.el.style.top = `${r.y}px`;
+    if (old && !animate && (old.x !== r.x || old.y !== r.y || old.w !== r.w || old.h !== r.h)) moved.push([it.el, old.x + old.w / 2 - (r.x + r.w / 2), old.y + old.h / 2 - (r.y + r.h / 2), old.w / r.w, old.h / r.h]);
+  }
+  // FLIP: chi cambia posto ci scivola, con la molla di sistema
+  if (moved.length && !reduceMotion()) {
+    for (const [el, dx, dy, sx, sy] of moved) { el.classList.remove('in'); el.style.transform = `translate(${dx}px, ${dy}px) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`; }
+    void board.offsetWidth;
+    for (const [el] of moved) { el.classList.add('flip'); el.style.transform = ''; setTimeout(() => el.classList.remove('flip'), 700); }
+  }
+  boardRects = Object.fromEntries(items.map((it) => [it.key, { ...rects[it.key], gone: it.gone }]));
   boardBounds = bounds;
   applyPan();
 }
+
+/** La parte della lavagna che si vede davvero: tra i pulsanti in alto e la barra in basso. */
+function visibleArea(board = $('#board')) {
+  const b = board?.getBoundingClientRect() || { top: 0, bottom: innerHeight, width: innerWidth, height: innerHeight };
+  const top = Math.max(b.top, $('.topbar')?.getBoundingClientRect().bottom || b.top);
+  const bar = $('#composer')?.getBoundingClientRect();
+  const bottom = bar && bar.top > b.top ? Math.min(b.bottom, bar.top) : b.bottom;
+  return { w: b.width, h: Math.max(100, bottom - top), top: top - b.top, bottom: b.bottom - bottom };
+}
+/** Dove sta il box a riposo: al centro della parte visibile, non dello schermo. */
+function homeY() { const a = visibleArea(); return (a.top - a.bottom) / 2; }
 
 /** Applica spostamento e zoom; i puntini dello sfondo seguono la lavagna. */
 function applyPan(smooth = false) {
@@ -1039,14 +1070,14 @@ function applyPan(smooth = false) {
   const g = 22 * bp.s;
   board.style.backgroundSize = `${g}px ${g}px`;
   board.style.backgroundPosition = `${(view.w / 2 + bp.x) % g}px ${(view.h / 2 + bp.y) % g}px`;
-  $('#board-home').hidden = Math.hypot(bp.x, bp.y + 24) < 160 && Math.abs(bp.s - 1) < 0.05;
+  $('#board-home').hidden = Math.hypot(bp.x, bp.y - homeY()) < 160 && Math.abs(bp.s - 1) < 0.05;
 }
 
 /** Porta una voce della lavagna al centro dello schermo. */
 function panTo(el) {
   if (!el) return;
   const x = parseFloat(el.style.left) + el.offsetWidth / 2, y = parseFloat(el.style.top) + el.offsetHeight / 2;
-  bp = { ...bp, x: -x * bp.s, y: -y * bp.s - 24 };
+  bp = { ...bp, x: -x * bp.s, y: -y * bp.s + homeY() };
   applyPan(true);
 }
 
@@ -1141,7 +1172,7 @@ function bindBoard() {
       if (card) { card.classList.remove('ping'); void card.offsetWidth; card.classList.add('ping'); }
     }
   });
-  $('#board-home').addEventListener('click', () => { bp = { x: 0, y: -24, s: 1 }; applyPan(true); });
+  $('#board-home').addEventListener('click', () => { bp = { x: 0, y: homeY(), s: 1 }; applyPan(true); });
   addEventListener('resize', () => { if (on()) applyPan(); });
 }
 
