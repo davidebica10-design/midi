@@ -62,21 +62,29 @@ const hit = (a, b, gap) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y
  * nella giornata: la carta le si mette accanto, così la giornata si legge come un percorso intorno al box.
  * `prev` ({ [key]: rect }): le carte già sulla lavagna restano dove sono, se il posto è ancora libero
  * (niente salti a ogni aggiornamento); solo le nuove, o quelle che non entrano più, cercano un posto.
+ * `prevBox`: la misura del box all'ultima disposizione; se cambia, le carte si allontanano o si avvicinano
+ * tutte insieme lungo la loro direzione dal centro (come nel disegno), così la lavagna resta riconoscibile.
  * `aspect` > 1 allarga la lavagna in orizzontale, < 1 la allunga in verticale (telefono).
  */
-export function layoutBoard(items, { box = { w: 223, h: 201 }, gap = 14, aspect = 1, prev = null } = {}) {
+export function layoutBoard(items, { box = { w: 223, h: 201 }, gap = 14, aspect = 1, prev = null, prevBox = null } = {}) {
   const center = { x: -box.w / 2, y: -box.h / 2, w: box.w, h: box.h };
   const placed = [center];
   const rects = {};
   const free = (r) => !placed.some((p) => hit(r, p, gap - 0.5));
   const sx = Math.sqrt(aspect);
   const mid = (r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
-  // 1. quelle che restano al loro posto
+  const dw = prevBox ? box.w - prevBox.w : 0, dh = prevBox ? box.h - prevBox.h : 0;
+  // 1. quelle che restano al loro posto (spinte verso l'esterno, o richiamate, se il box ha cambiato misura)
   const todo = [];
   for (const it of items) {
     const w = Math.max(40, Math.round(it.w)), h = Math.max(40, Math.round(it.h));
     const p = prev?.[it.key];
     const r = p ? { x: Math.round(p.x + (p.w - w) / 2), y: Math.round(p.y + (p.h - h) / 2), w, h } : null; // cambia misura dal centro
+    if (r && (dw || dh)) { // il box è cresciuto (o tornato piccolo): la carta si sposta lungo la sua direzione dal centro
+      const cx = r.x + w / 2, cy = r.y + h / 2, len = Math.hypot(cx, cy) || 1, ux = cx / len, uy = cy / len;
+      const amt = Math.abs(ux) * dw / 2 + Math.abs(uy) * dh / 2;
+      r.x = Math.round(r.x + ux * amt); r.y = Math.round(r.y + uy * amt);
+    }
     if (r && free(r)) { placed.push(r); rects[it.key] = r; } else todo.push({ ...it, w, h });
   }
   // 2. le altre: vicino al box e a chi le precede nella giornata

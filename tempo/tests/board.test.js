@@ -79,6 +79,20 @@ test('layoutBoard: se il box cresce, chi non entra più cerca un altro posto sen
   for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) assert.ok(!overlap(all[i], all[j]), `${i} e ${j}`);
 });
 
+test('layoutBoard: quando il box cresce le carte si allontanano tutte dal centro, e tornano quando cala', () => {
+  const items = Array.from({ length: 10 }, (_, i) => ({ key: 'k' + i, w: 150, h: 130 }));
+  const small = { w: 223, h: 201 }, big = { w: 501, h: 366 };
+  const a = layoutBoard(items, { aspect: 0.5, box: small });
+  const b = layoutBoard(items, { aspect: 0.5, box: big, prev: a.rects, prevBox: small });
+  const d = (r) => Math.hypot(r.x + r.w / 2, r.y + r.h / 2);
+  for (const it of items) assert.ok(d(b.rects[it.key]) > d(a.rects[it.key]), `${it.key} non si è allontanata`);
+  const all = [b.box, ...items.map((it) => b.rects[it.key])];
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) assert.ok(!overlap(all[i], all[j]), `${i} e ${j}`);
+  const c = layoutBoard(items, { aspect: 0.5, box: small, prev: b.rects, prevBox: big });
+  const back = items.filter((it) => d(c.rects[it.key]) < d(b.rects[it.key])).length;
+  assert.ok(back >= items.length / 2, `solo ${back} carte sono tornate verso il box`);
+});
+
 test('layoutBoard: una carta si mette accanto a quella che la precede nella giornata', () => {
   const items = Array.from({ length: 10 }, (_, i) => ({ key: 'k' + i, w: 150, h: 130, near: i ? 'k' + (i - 1) : null }));
   const { rects } = layoutBoard(items, { aspect: 0.5 });

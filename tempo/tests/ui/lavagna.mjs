@@ -175,12 +175,34 @@ for (const scheme of ['dark', 'light']) {
   if (shotsDir) await page.screenshot({ path: path.join(shotsDir, `lavagna-in-corso-${scheme}.png`) });
   check(fine.live && fine.cur, `in corso (${scheme}): il box doveva diventare «dal vivo» con la pillola in corso`);
   check(fine.step === '6' && fine.gauge === '1', `in corso (${scheme}): la sequenza doveva finire con l'arco visibile (passo ${fine.step}, opacità ${fine.gauge})`);
-  check(passi[0] === '-1' && new Set(passi).size >= 5, `in corso (${scheme}): pochi passi visti (${passi.join(',')})`);
+  check(['-1', '0'].includes(passi[0]) && new Set(passi).size >= 5, `in corso (${scheme}): pochi passi visti (${passi.join(',')})`);
   check(fine.pct === '20%' && /Call con Luana/.test(fine.label || ''), `in corso (${scheme}): arco e nome attesi (${fine.pct}, ${fine.label})`);
   // ridisegnare (un minuto dopo) non rigioca la sequenza
   await page.clock.runFor(61000); await quieta(page);
   check(await page.evaluate(() => document.querySelector('.day-box').dataset.step) === '6', `in corso (${scheme}): la sequenza si è rigiocata da sola`);
   check(errs.length === 0, `in corso (${scheme}): errori in console: ${errs.join(' | ')}`);
+  await ctx.close();
+}
+// il box cresce quando parte un'attività e le carte intorno si spostano per fargli spazio (Figma 56-5786)
+{
+  const { ctx, page, errs } = await apri('dark', { time: [8, 59] });
+  const prima = await page.evaluate(() => ({ box: document.querySelector('.day-box').getBoundingClientRect().width, posti: Object.fromEntries([...document.querySelectorAll('#board .bw')].map((w) => [w.dataset.k, [parseFloat(w.style.left), parseFloat(w.style.top)]])) }));
+  await page.evaluate(() => { window.__flip = 0; new MutationObserver((ms) => { for (const m of ms) if (m.target.classList?.contains('flip')) window.__flip++; }).observe(document.querySelector('#collage'), { subtree: true, attributes: true, attributeFilter: ['class'] }); });
+  await page.clock.runFor(60000);
+  await page.clock.runFor(200);
+  const metà = await page.evaluate(() => ({ live: document.querySelector('.day-box').classList.contains('live'), flip: window.__flip }));
+  if (shotsDir) await page.screenshot({ path: path.join(shotsDir, 'spazio-meta.png') });
+  await page.clock.runFor(3500); await quieta(page);
+  const dopo = await page.evaluate(() => ({ box: document.querySelector('.day-box').getBoundingClientRect().width, posti: Object.fromEntries([...document.querySelectorAll('#board .bw')].map((w) => [w.dataset.k, [parseFloat(w.style.left), parseFloat(w.style.top)]])) }));
+  const m = await misure(page);
+  if (shotsDir) await page.screenshot({ path: path.join(shotsDir, 'spazio-dopo.png') });
+  const comuni = Object.keys(prima.posti).filter((k) => dopo.posti[k]);
+  const fuori = comuni.filter((k) => Math.hypot(...dopo.posti[k]) > Math.hypot(...prima.posti[k]) + 4).length;
+  check(metà.live && metà.flip > 0, `fare spazio: all'inizio dell'attività il box doveva diventare dal vivo e le carte spostarsi (live ${metà.live}, in movimento ${metà.flip})`);
+  check(dopo.box > prima.box + 60, `fare spazio: il box doveva crescere (${Math.round(prima.box)} → ${Math.round(dopo.box)} px)`);
+  check(fuori >= Math.ceil(comuni.length / 2), `fare spazio: le carte dovevano allontanarsi dal centro (${fuori} di ${comuni.length})`);
+  check(m.overlap === 0, `fare spazio: ${m.overlap} sovrapposizioni dopo la crescita`);
+  check(errs.length === 0, `fare spazio: errori in console: ${errs.join(' | ')}`);
   await ctx.close();
 }
 {

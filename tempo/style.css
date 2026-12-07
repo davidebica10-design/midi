@@ -1226,6 +1226,7 @@ body.kb .ed-actions { padding-bottom: 8px; }
 .collage.panning .board { cursor: grabbing; }
 .board-plane { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; will-change: transform; }
 .board-plane > .bw, .board-plane > .day-box { position: absolute; }
+.board-plane > .day-box { translate: -50% -50%; }
 .bw > .pc { width: 100%; margin: 0; aspect-ratio: auto; transform: none; animation: none; }
 .bw > .pc.note-card, .bw > .pc.obs, .bw > .pc.quote, .bw > .pc.scene { min-height: 0; }
 .bw > .pc { border-radius: 36px; font-family: inherit; }
@@ -1299,13 +1300,16 @@ body.kb .ed-actions { padding-bottom: 8px; }
 /* il box con l'attività in corso (Figma, frame 13 → 19, come un'attività dal vivo):
    la pillola in corso scende fuori dalla fila, le altre diventano trattini, la data va in basso a destra,
    il box si colora con l'attività e compare l'arco delle carte di oggi. I passi sono data-step 0…6. */
-.day-box.live { --ease-l: cubic-bezier(.32, .72, 0, 1); width: 300px; height: 232px; padding: 0; display: block; overflow: hidden; clip-path: inset(0 round 48px); transition: clip-path 0.55s var(--ease-l), box-shadow 0.4s; }
-.day-box.live[data-step="-1"] { clip-path: inset(15px 38px round 48px); }
+/* il box cresce dal centro (Figma 56-5786: 223×201 → 501×366 in 0,74 s, partenza lenta e arrivo deciso) */
+.day-box.live { --ease-l: cubic-bezier(.32, .72, 0, 1); --ease-grow: cubic-bezier(0.856, -0.002, 0.315, 0.995); width: clamp(300px, 86vw, 501px); height: auto; aspect-ratio: 501 / 366; padding: 0; display: block; overflow: hidden;
+  transition: width 0.74s var(--ease-grow), height 0.74s var(--ease-grow), aspect-ratio 0.74s var(--ease-grow), box-shadow 0.4s; }
+.day-box.live[data-step="-1"] { width: 223px; aspect-ratio: 223 / 201; }
 .day-box.live > * { position: absolute; }
 .db-glow { inset: 0; border-radius: inherit; background: linear-gradient(175deg, rgba(69, 69, 69, 0) 14%, color-mix(in srgb, var(--lc) 66%, transparent) 102%); opacity: 0; transition: opacity 0.6s var(--ease-l); pointer-events: none; }
-.day-box.live .db-date { left: 50%; top: 36px; transform: translateX(-50%) scale(0.78); transform-origin: 50% 0;
-  transition: left 0.6s var(--ease-l), top 0.6s var(--ease-l), transform 0.6s var(--ease-l); }
-.day-box.live .db-pills { left: 50%; bottom: 40px; transform: translateX(-50%); align-items: flex-start; height: 51px; }
+.day-box.live .db-date { left: 50%; top: calc(100% - 100px); transform: translate(-50%, -100%) scale(0.78); transform-origin: 50% 100%;
+  transition: left 0.6s var(--ease-l), top 0.74s var(--ease-grow), transform 0.6s var(--ease-l); }
+.day-box.live[data-step="-1"] .db-date { top: calc(100% - 92px); transform: translate(-50%, -100%) scale(0.9); }
+.day-box.live .db-pills { left: 50%; bottom: 40px; transition: bottom 0.74s var(--ease-grow); transform: translateX(-50%); align-items: flex-start; height: 51px; }
 .day-box.live .db-pill { transition: height 0.45s var(--ease-l), transform 0.5s var(--ease-l), opacity 0.4s, background 0.35s; }
 .day-box.live .db-pill.cur { z-index: var(--z-base); }
 .day-box.live .db-live { left: 0; right: 0; top: 18px; display: flex; flex-direction: column; align-items: center; opacity: 0; transform: scale(0.92); transition: opacity 0.5s var(--ease-l), transform 0.6s var(--ease-l); pointer-events: none; }
@@ -1319,6 +1323,7 @@ body.kb .ed-actions { padding-bottom: 8px; }
 .db-pct .db-now { max-width: 128px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.8; }
 /* 1: la pillola in corso esce un poco dalla fila */
 .day-box.live[data-step="1"] .db-pill.cur { transform: translateY(16px); }
+.day-box.live[data-step="1"] .db-pill:not(.cur) { height: 19px; }
 /* 2: le altre si fanno trattini, quella in corso scende fino al bordo */
 .day-box.live[data-step="2"] .db-pill:not(.cur) { height: 5px; }
 .day-box.live[data-step="2"] .db-pill.cur { height: 110px; transform: translateY(14px); }
@@ -1375,7 +1380,7 @@ body.kb .ed-actions { padding-bottom: 8px; }
 
 /* movimento: molla di sistema per ingresso, spostamenti e pillole */
 .bw.in { animation-timing-function: var(--ease-ios); animation-duration: 0.8s; }
-.bw.flip { transition: transform 0.65s var(--ease-ios); }
+.bw.flip { transition: transform 0.6s cubic-bezier(0.856, -0.002, 0.315, 0.995); } /* la curva del disegno: le carte fanno spazio al box */
 .board-plane > .bw { transform-origin: 50% 50%; }
 .db-pill { transition: transform 0.5s var(--ease-ios), background 0.35s, opacity 0.35s, flex-basis 0.5s var(--ease-ios); }
 .bc { transition: transform 0.4s var(--ease-ios), box-shadow 0.25s, filter 0.3s; }

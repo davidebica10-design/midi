@@ -913,7 +913,7 @@ function renderDayView(animate, opts = {}) {
 // le carte intorno, la più vicina è la prima. Si sposta con un dito, si ingrandisce con due.
 const boardMode = () => state.prefs.ui?.board !== false;
 const BOARD_S = { min: 0.5, max: 1.6 };
-let bp = { x: 0, y: -24, s: 1 }, boardRects = {}, boardBounds = null, boardFor = '', boardKeys = new Set(), boardPills = new Set(), lastBoardHtml = '';
+let bp = { x: 0, y: -24, s: 1 }, boardRects = {}, boardBox = null, boardBounds = null, boardFor = '', boardKeys = new Set(), boardPills = new Set(), lastBoardHtml = '';
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function boardCardHtml(c, i, gone) {
@@ -944,7 +944,7 @@ function dayBoxHtml(b, v, fresh, enter, live) {
       <svg class="db-gauge" viewBox="0 0 200 140" aria-hidden="true">${gaugeSegments(pct).map((g) => `<path class="g-tr" d="${g.d}"/>${g.dFill ? `<path class="g-on" d="${g.dFill}"/>` : ''}`).join('')}</svg>
       <div class="db-pct" aria-hidden="true"><b>${pct}%</b><small>carte di oggi</small><small class="db-now">${esc(live.title)} · fino alle ${esc(live.until)}</small></div>
     </div>` : '';
-  return `<div class="day-box${b.pills.length > 8 ? ' many' : ''}${enter ? ' in' : ''}${live ? ' live' : ''}" data-k="box"${live ? ` style="--lc:${live.color}"` : ''}>
+  return `<div class="day-box${b.pills.length > 8 ? ' many' : ''}${enter ? ' in' : ''}${live ? ' live' : ''}" data-k="box"${live ? ` style="--lc:${live.color}" data-step="${live.key === livePlayed ? liveStep : -1}"` : ''}>
     ${gauge}<button type="button" class="db-date" data-box="1" aria-label="${esc(`${b.n} ${b.month}, ${what}. Apri il calendario`)}"><b class="db-n">${b.n}</b><span class="db-m">${esc(b.month)}</span></button>
     ${pills ? `<div class="db-pills" role="group" aria-label="Le carte di oggi">${pills}</div>` : ''}
   </div>`;
@@ -960,7 +960,7 @@ function liveOf(v) {
 }
 
 // la sequenza del box (box piccolo → frame 13 → 19): ogni passo è una classe; la si gioca una volta per attività in corso
-const LIVE_STEPS = [0, 380, 800, 1300, 1750, 2150, 2550];
+const LIVE_STEPS = [0, 760, 1150, 1600, 2050, 2450, 2850]; // 0: il box cresce (0,74 s), poi la sequenza dei frame 14-19
 let livePlayed = '', liveStep = 6, liveTimers = [];
 function playLive(key) {
   const set = (n) => { liveStep = n; const el = $('#board .day-box.live'); if (el) el.dataset.step = String(n); };
@@ -969,7 +969,7 @@ function playLive(key) {
   liveTimers.forEach(clearTimeout);
   if (reduceMotion()) { set(6); return; }
   set(-1); // prima il box piccolo di sempre, poi si allarga (frame 13)
-  liveTimers = LIVE_STEPS.map((ms, i) => setTimeout(() => set(i), ms + 450));
+  liveTimers = LIVE_STEPS.map((ms, i) => setTimeout(() => set(i), ms + 60));
 }
 
 function renderBoard(v, sc, { anchor, concluded, animate }) {
@@ -977,7 +977,7 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
   const first = !app.classList.contains('board-mode');
   app.classList.add('board-mode');
   lastDayHtml = ''; // tornando alle colonne si ridisegna
-  if (boardFor !== v.day) { boardFor = v.day; bp = { x: 0, y: homeY(), s: bp.s }; boardKeys = new Set(); boardPills = new Set(); boardRects = {}; animate = true; }
+  if (boardFor !== v.day) { boardFor = v.day; bp = { x: 0, y: homeY(), s: bp.s }; boardKeys = new Set(); boardPills = new Set(); boardRects = {}; boardBox = null; animate = true; }
 
   // le voci della lavagna, nell'ordine in cui si avvicinano al centro
   const entries = [];
@@ -1014,7 +1014,6 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
   lastBoardHtml = html;
   col.innerHTML = html;
   fillImages(col);
-  if (live) playLive(live.key); else livePlayed = '';
   boardKeys = new Set(entries.map((e) => e.key));
   boardPills = new Set(box.pills.map((p) => p.key));
 
@@ -1022,15 +1021,21 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
   const board = $('#board');
   const vw = board.clientWidth || innerWidth, vh = board.clientHeight || innerHeight;
   const boxEl = col.querySelector('.day-box');
+  // la misura del box è quella finale, anche mentre sta ancora crescendo
+  const step = boxEl.dataset.step;
+  boxEl.style.transition = 'none'; delete boxEl.dataset.step;
   const bsz = { w: boxEl.offsetWidth || 223, h: boxEl.offsetHeight || 201 };
+  if (step != null) boxEl.dataset.step = step;
+  void boxEl.offsetWidth; boxEl.style.transition = '';
   const byKey = new Map(entries.map((e) => [e.key, e]));
   const items = [...col.querySelectorAll('.bw')].map((el) => { const e = byKey.get(el.dataset.k) || {}; return { key: el.dataset.k, el, w: el.offsetWidth, h: el.offsetHeight, near: e.near, gone: !!e.gone }; });
   // le carte che c'erano restano al loro posto, salvo quelle appena concluse o riaperte (cambiano zona)
   const prev = {};
   for (const it of items) { const p = boardRects[it.key]; if (p && p.gone === it.gone) prev[it.key] = p; }
   const area = visibleArea(board);
-  const { rects, box: br, bounds } = layoutBoard(items, { box: bsz, gap: 14, prev, aspect: Math.min(2, Math.max(0.45, area.w / Math.max(1, area.h))) });
-  boxEl.style.left = `${br.x}px`; boxEl.style.top = `${br.y}px`;
+  const { rects, box: br, bounds } = layoutBoard(items, { box: bsz, gap: 14, prev, prevBox: boardBox, aspect: Math.min(2, Math.max(0.45, area.w / Math.max(1, area.h))) });
+  boxEl.style.left = `${br.x + br.w / 2}px`; boxEl.style.top = `${br.y + br.h / 2}px`; // il box si posiziona dal centro: cresce e cala restando lì
+  boardBox = { w: bsz.w, h: bsz.h };
   const moved = [];
   for (const it of items) {
     const r = rects[it.key], old = boardRects[it.key];
@@ -1041,11 +1046,18 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
   if (moved.length && !reduceMotion()) {
     for (const [el, dx, dy, sx, sy] of moved) { el.classList.remove('in'); el.style.transform = `translate(${dx}px, ${dy}px) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`; }
     void board.offsetWidth;
-    for (const [el] of moved) { el.classList.add('flip'); el.style.transform = ''; setTimeout(() => el.classList.remove('flip'), 700); }
+    // come nel disegno: prima le vicine al box, poi le altre (ritardo per distanza dal centro)
+    for (const [el] of moved) {
+      const d = Math.hypot(parseFloat(el.style.left) + el.offsetWidth / 2, parseFloat(el.style.top) + el.offsetHeight / 2);
+      el.style.transitionDelay = `${Math.min(420, 160 + Math.round(d / 4))}ms`; // a metà della crescita del box
+      el.classList.add('flip'); el.style.transform = '';
+      setTimeout(() => { el.classList.remove('flip'); el.style.transitionDelay = ''; }, 1100);
+    }
   }
   boardRects = Object.fromEntries(items.map((it) => [it.key, { ...rects[it.key], gone: it.gone }]));
   boardBounds = bounds;
   applyPan();
+  if (live) playLive(live.key); else livePlayed = '';
 }
 
 /** La parte della lavagna che si vede davvero: tra i pulsanti in alto e la barra in basso. */
@@ -1076,7 +1088,8 @@ function applyPan(smooth = false) {
 /** Porta una voce della lavagna al centro dello schermo. */
 function panTo(el) {
   if (!el) return;
-  const x = parseFloat(el.style.left) + el.offsetWidth / 2, y = parseFloat(el.style.top) + el.offsetHeight / 2;
+  const box = el.classList.contains('day-box'); // il box è posizionato dal suo centro
+  const x = parseFloat(el.style.left) + (box ? 0 : el.offsetWidth / 2), y = parseFloat(el.style.top) + (box ? 0 : el.offsetHeight / 2);
   bp = { ...bp, x: -x * bp.s, y: -y * bp.s + homeY() };
   applyPan(true);
 }
