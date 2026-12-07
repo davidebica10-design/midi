@@ -34,23 +34,36 @@ export function boardColor(c) {
 }
 
 /**
- * Misura di una carta: dice qualcosa. Più dura, più è grande (15 min piccola, 2 ore e oltre grande);
- * gli impegni sono più larghi che alti, le attività più quadrate; importante = un gradino in più;
- * conclusa = più piccola. Un po' di varietà per carta, così la lavagna non è una griglia.
+ * Misura di una carta (Figma 36-928): larghe 180, chiare. Le attività lunghe (da 40 minuti) o con foto
+ * hanno in alto il riquadro colorato (190 di altezza), le brevi sono compatte (113). Un titolo lungo
+ * aggiunge una riga; due ore e oltre, o importante, un po' più larga e un riquadro più alto.
  */
 export function cardSize(c) {
-  const h = hashOf(c?.id || c?.title || '');
-  const len = String(c?.title || '').length;
   const min = Math.max(5, Number(c?.minutes) || (c?.start && c?.end ? toMin(c.end) - toMin(c.start) : 30));
-  let k = Math.min(1, Math.max(0, Math.log2(min / 15) / 3)); // 15' → 0, 2 h → 1
-  if (c?.important) k = Math.min(1, k + 0.25);
-  if (c?.done || c?.gone) k = Math.max(0, k - 0.35);
-  const event = c?.type === 'event';
-  const jitter = (h % 5) * 6;
-  let w = 138 + k * 84 + (event ? 28 : 0) + jitter;
-  let hh = 112 + k * 62 + ((h >> 3) % 3) * 8 - (event ? 8 : 0);
-  w = Math.max(w, Math.min(250, 104 + len * 6.4)); // il titolo deve starci su due righe
-  return { w: Math.round(Math.min(250, Math.max(132, w))), h: Math.round(Math.min(184, Math.max(108, hh))) };
+  const big = min >= 120 || !!c?.important;
+  const panel = !!c?.image || min >= 40;
+  const twoLines = String(c?.title || '').length > (big ? 19 : 17);
+  const w = big ? 200 : 180;
+  const h = (panel ? (big ? 210 : 190) : 113) + (twoLines ? 20 : 0);
+  return { w, h, panel };
+}
+
+/** Il mazzo (Figma 36-928): le carte da fare di uno stesso progetto, se sono almeno due, stanno impilate. */
+export function decksOf(cards, isGone = () => false) {
+  const by = new Map();
+  for (const c of cards) {
+    if ((c.type !== 'task' && c.type !== 'event') || !c.project?.id || isGone(c)) continue;
+    if (!by.has(c.project.id)) by.set(c.project.id, []);
+    by.get(c.project.id).push(c);
+  }
+  return [...by.entries()].filter(([, list]) => list.length >= 2).map(([id, list]) => ({ id, project: list[0].project, cards: list }));
+}
+
+/** Le iniziali per l'avatar del mazzo: «Beat session CYA» → «BS», «CYA» → «CY». */
+export function initials(name) {
+  const w = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!w.length) return '·';
+  return (w.length === 1 ? w[0].slice(0, 2) : w[0][0] + w[1][0]).toUpperCase();
 }
 const toMin = (hm) => { const [a, b] = String(hm).split(':').map(Number); return (a || 0) * 60 + (b || 0); };
 
@@ -62,11 +75,12 @@ const hit = (a, b, gap) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y
  * nella giornata: la carta le si mette accanto, così la giornata si legge come un percorso intorno al box.
  * `prev` ({ [key]: rect }): le carte già sulla lavagna restano dove sono, se il posto è ancora libero
  * (niente salti a ogni aggiornamento); solo le nuove, o quelle che non entrano più, cercano un posto.
+ * `pinned` ({ [key]: {x, y} }): le carte che hai spostato a mano; vengono prima di tutto, le altre si scansano.
  * `prevBox`: la misura del box all'ultima disposizione; se cambia, le carte si allontanano o si avvicinano
  * tutte insieme lungo la loro direzione dal centro (come nel disegno), così la lavagna resta riconoscibile.
  * `aspect` > 1 allarga la lavagna in orizzontale, < 1 la allunga in verticale (telefono).
  */
-export function layoutBoard(items, { box = { w: 223, h: 201 }, gap = 14, aspect = 1, prev = null, prevBox = null } = {}) {
+export function layoutBoard(items, { box = { w: 223, h: 201 }, gap = 14, aspect = 1, prev = null, prevBox = null, pinned = null } = {}) {
   const center = { x: -box.w / 2, y: -box.h / 2, w: box.w, h: box.h };
   const placed = [center];
   const rects = {};
@@ -74,9 +88,23 @@ export function layoutBoard(items, { box = { w: 223, h: 201 }, gap = 14, aspect 
   const sx = Math.sqrt(aspect);
   const mid = (r) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
   const dw = prevBox ? box.w - prevBox.w : 0, dh = prevBox ? box.h - prevBox.h : 0;
-  // 1. quelle che restano al loro posto (spinte verso l'esterno, o richiamate, se il box ha cambiato misura)
+  // 0. quelle che hai messo tu: restano lì (se finiscono sul box, ne escono dal lato più vicino)
   const todo = [];
+  const rest = [];
   for (const it of items) {
+    const pin = pinned?.[it.key];
+    if (!pin || !Number.isFinite(pin.x) || !Number.isFinite(pin.y)) { rest.push(it); continue; }
+    const w = Math.max(40, Math.round(it.w)), h = Math.max(40, Math.round(it.h));
+    const r = { x: Math.round(pin.x), y: Math.round(pin.y), w, h };
+    if (hit(r, center, gap - 0.5)) {
+      const out = [center.x - gap - w - r.x, center.x + center.w + gap - r.x, center.y - gap - h - r.y, center.y + center.h + gap - r.y];
+      const k = out.map(Math.abs).indexOf(Math.min(...out.map(Math.abs)));
+      if (k < 2) r.x += out[k]; else r.y += out[k];
+    }
+    if (free(r)) { placed.push(r); rects[it.key] = r; } else todo.push({ ...it, w, h });
+  }
+  // 1. quelle che restano al loro posto (spinte verso l'esterno, o richiamate, se il box ha cambiato misura)
+  for (const it of rest) {
     const w = Math.max(40, Math.round(it.w)), h = Math.max(40, Math.round(it.h));
     const p = prev?.[it.key];
     const r = p ? { x: Math.round(p.x + (p.w - w) / 2), y: Math.round(p.y + (p.h - h) / 2), w, h } : null; // cambia misura dal centro

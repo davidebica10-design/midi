@@ -1406,3 +1406,115 @@ body.kb .ed-actions { padding-bottom: 8px; }
   .day-box, #app.board-mode .topbar .round, #app.board-mode .bar-row { box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.7); }
 }
 @media (prefers-reduced-motion: reduce) { .bw.flip, .bc, .db-pill { transition: none; } }
+
+/* ---------------------------------------------------------------- Figma 36-928: carte chiare, mazzo, barra Oggi | Calendario
+   Le carte sono carta chiara (#FAFAFA, raggio 28, margine 12). Le lunghe hanno in alto un riquadro colorato
+   (raggio 20, concentrico: 28 − 8) con ora e spunta sopra; le brevi hanno ora e spunta in riga. */
+.bc { --ink-c: #151515; padding: 12px; gap: 12px; justify-content: flex-start; border-radius: 28px; color: #151515; background: #FAFAFA; border: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 2px 3px rgba(0, 0, 0, 0.05), 0 14px 17px rgba(0, 0, 0, 0.09), 0 18px 40px rgba(0, 0, 0, 0.28); }
+.bc.ink-light, .bc.photo { --ink-c: #151515; }
+.bc-panel { position: relative; flex: none; height: 96px; border-radius: 20px; overflow: hidden; padding: 10px;
+  background: linear-gradient(148deg, color-mix(in srgb, var(--bc) 78%, #fff) 0%, color-mix(in srgb, var(--bc) 88%, #000) 71%); }
+.bc-panel > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.bc-panel > .bc-top { position: relative; }
+.bc.done .bc-panel, .bc.gone .bc-panel { background: linear-gradient(148deg, rgba(201, 201, 201, 0.6) 0%, rgba(168, 168, 168, 0.6) 71%); }
+.bc-top { min-height: 30px; }
+.bc-time { background: rgba(255, 255, 255, 0.85); color: #151515; }
+.bc.compact .bc-time { background: rgba(21, 21, 21, 0.06); }
+.bc-check { margin: -7px -7px -7px auto; }
+.bc-check i { width: 30px; height: 30px; border-radius: 15px; background: rgba(255, 255, 255, 0.9); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12); }
+.bc.compact .bc-check i { background: rgba(21, 21, 21, 0.07); box-shadow: none; }
+.bc-check svg { width: 16px; height: 16px; color: #151515; }
+.bc.done .bc-check i { background: #E6FF2B; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12); transform: none; }
+.bc-txt { padding: 0; gap: 6px; }
+.bc-title { font-size: 17px; line-height: 20px; letter-spacing: -0.2px; color: #151515; }
+.bc.done .bc-title { color: #8B8B8B; opacity: 1; }
+.bc-meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; line-height: 16px; color: #8B8B8B; }
+.bc-meta > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bc-cat { flex: none; width: 18px; height: 18px; border-radius: 6px; }
+.bc.gone { filter: none; opacity: 0.86; }
+@container (max-height: 124px) { .bc-meta { display: flex; } }
+@container (min-height: 150px) { .bc-title { font-size: 17px; line-height: 20px; } }
+@container (min-width: 200px) and (min-height: 150px) { .bc { padding: 12px; } .bc-title { font-size: 18px; line-height: 21px; } .bc-panel { height: 112px; } }
+.bc.flash, .bc.ping { animation: bcPing 0.9s var(--ease); }
+
+/* il mazzo */
+.deck { position: relative; width: 100%; height: 100%; cursor: pointer; -webkit-tap-highlight-color: transparent; border-radius: 28px; }
+.deck > i { position: absolute; border-radius: 24px; box-shadow: 0 14px 30px rgba(0, 0, 0, 0.28); transition: transform 0.5s var(--ease-ios); }
+.dk-t1 { left: 16px; top: 8px; width: 150px; height: 150px; transform: rotate(-7deg); background: linear-gradient(135deg, color-mix(in srgb, var(--dc) 55%, #fff) 0%, var(--dc) 71%); }
+.dk-t2 { left: 33px; top: 18px; width: 160px; height: 160px; transform: rotate(5deg); background: linear-gradient(135deg, #2B2B2B 0%, color-mix(in srgb, var(--dc) 80%, #fff) 71%); }
+.deck:hover .dk-t1, .deck:focus-visible .dk-t1 { transform: rotate(-10deg) translateX(-4px); }
+.deck:hover .dk-t2, .deck:focus-visible .dk-t2 { transform: rotate(7deg) translateX(4px); }
+.deck:active { transform: scale(0.97); }
+.deck:focus-visible { outline: 2px solid #F7F8FC; outline-offset: 4px; }
+.dk-top { position: absolute; left: 48px; right: 14px; top: 26px; display: flex; align-items: center; justify-content: space-between; }
+.dk-top .bc-check { margin: -7px; }
+.dk-note { position: absolute; left: 24px; right: 10px; top: 150px; display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 8px; border-radius: 24px; background: rgba(250, 250, 250, 0.92);
+  -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 2px 6px rgba(0, 0, 0, 0.05), 0 14px 34px rgba(0, 0, 0, 0.09); }
+.dk-av { flex: none; width: 34px; height: 34px; border-radius: 17px; display: grid; place-items: center; background: #E6FF2B; color: #151515; font-size: 12px; font-weight: 700; }
+.dk-tx { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.dk-tx small { font-size: 12px; color: #8B8B8B; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dk-tx b { font-size: 14px; line-height: 17px; font-weight: 600; color: #151515; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* barra in basso della lavagna: capsula di vetro Oggi | Calendario a sinistra, «+» rotondo a destra */
+.tabbar, .fab-add { display: none; }
+#app.board-mode:not(.mode-overview):not(.bar-open) .tabbar, #app.board-mode:not(.mode-overview):not(.bar-open) .fab-add { display: flex; }
+#app.board-mode:not(.bar-open) .bar { opacity: 0; transform: translateY(24px); pointer-events: none; }
+.tabbar { position: absolute; left: 25px; bottom: calc(var(--safe-b) + 18px); z-index: var(--z-bar); height: 62px; padding: 3.5px; gap: 0; border-radius: 31px;
+  background: rgba(255, 255, 255, 0.14); -webkit-backdrop-filter: blur(30px) saturate(190%); backdrop-filter: blur(30px) saturate(190%); box-shadow: var(--glass-edge), 0 8px 24px rgba(0, 0, 0, 0.35);
+  animation: tbIn 0.5s var(--ease-ios) both; }
+.tb-tab { all: unset; box-sizing: border-box; width: 106px; height: 55px; border-radius: 28px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; cursor: pointer;
+  color: rgba(255, 255, 255, 0.8); font-size: 12px; font-weight: 500; transition: background 0.3s, color 0.3s; }
+.tb-tab.on { color: #fff; font-weight: 700; background: color-mix(in srgb, rgba(255, 255, 255, 0.1), rgba(30, 30, 30, 0.25));
+  box-shadow: 0.25px 0.5px 0.5px 0.25px rgba(255, 255, 255, 0.22), -0.25px -0.5px 0.15px 0.5px rgba(255, 255, 255, 0.05), 0 4px 20px rgba(0, 0, 0, 0.2); }
+.tb-tab:focus-visible, .fab-add:focus-visible { outline: 2px solid #F7F8FC; outline-offset: 2px; }
+.fab-add { all: unset; position: absolute; right: 25px; bottom: calc(var(--safe-b) + 18px); z-index: var(--z-bar); width: 62px; height: 62px; border-radius: 31px; display: none; place-items: center; cursor: pointer; color: #fff;
+  background: radial-gradient(circle at 50% 30%, #4A4A4A, #232323 70%); box-shadow: var(--glass-edge), 0 10px 26px rgba(0, 0, 0, 0.45); animation: tbIn 0.5s var(--ease-ios) both 0.05s; transition: transform 0.3s var(--ease-ios); }
+#app.board-mode:not(.mode-overview):not(.bar-open) .fab-add { display: grid; }
+.fab-add:active, .tb-tab:active { transform: scale(0.94); }
+@keyframes tbIn { from { opacity: 0; transform: translateY(20px); } }
+:root[data-theme="light"] .tb-tab { color: rgba(16, 17, 16, 0.7); } :root[data-theme="light"] .tb-tab.on { color: #101110; }
+:root[data-theme="light"] .tabbar { background: rgba(255, 255, 255, 0.6); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .tb-tab { color: rgba(16, 17, 16, 0.7); } :root:not([data-theme="dark"]) .tb-tab.on { color: #101110; background: rgba(255, 255, 255, 0.85); }
+  :root:not([data-theme="dark"]) .tabbar { background: rgba(255, 255, 255, 0.6); }
+}
+@media (prefers-reduced-transparency: reduce) { .tabbar { background: #2A2B2E; -webkit-backdrop-filter: none; backdrop-filter: none; } .dk-note { background: #FAFAFA; } }
+@media (prefers-reduced-motion: reduce) { .tabbar, .fab-add { animation: none; } .deck > i { transition: none; } }
+
+/* ---------------------------------------------------------------- Carte colorate, raggio 48 con angoli continui (iOS, smussatura 60%)
+   Ogni carta prende il colore che scegli nell'app (o quello del progetto); il testo è scuro o chiaro a seconda del fondo.
+   Raggio 48; dove il browser sa fare gli angoli continui (corner-shape) diventano «squircle» come su iOS.
+   Il riquadro interno è concentrico: 48 − 12 di margine = 36. Le carte si tengono premute e si spostano. */
+.bc { --ink-c: #151515; --sub-c: rgba(21, 21, 21, 0.62); border-radius: 48px; color: var(--ink-c);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--bc) 86%, #fff) 0%, var(--bc) 62%, color-mix(in srgb, var(--bc) 90%, #000) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 2px 3px rgba(0, 0, 0, 0.06), 0 14px 17px rgba(0, 0, 0, 0.1), 0 18px 40px rgba(0, 0, 0, 0.3); }
+.bc.ink-light { --ink-c: #F7F8FC; --sub-c: rgba(247, 248, 252, 0.72); }
+.bc.ink-dark, .bc.photo { --ink-c: #151515; }
+.bc .bc-title { color: var(--ink-c); }
+.bc .bc-meta { color: var(--sub-c); }
+.bc-cat { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ink-c) 30%, transparent); }
+.bc-panel { border-radius: 36px; padding: 12px; background: color-mix(in srgb, var(--ink-c) 12%, transparent); }
+.bc.has-panel:not(:has(img)) .bc-panel { background: linear-gradient(148deg, color-mix(in srgb, var(--bc) 70%, #fff) 0%, color-mix(in srgb, var(--bc) 78%, #000) 80%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3); }
+.bc.compact .bc-time, .bc.compact .bc-check i { background: color-mix(in srgb, var(--ink-c) 12%, transparent); color: var(--ink-c); }
+.bc.compact .bc-check svg { color: var(--ink-c); }
+.bc { padding: 12px 12px 18px 18px; }
+.bc .bc-top { margin-left: -6px; }
+.bc.has-panel .bc-top { margin-left: 0; }
+.bc.done, .bc.gone { --ink-c: #151515; --sub-c: #6E6E73; background: #E9E9EC; }
+.bc.done .bc-title { color: #8B8B8B; }
+.bc.done .bc-panel, .bc.gone .bc-panel { background: rgba(21, 21, 21, 0.08); }
+.deck { border-radius: 48px; }
+.deck > i { border-radius: 44px; }
+.dk-note { border-radius: 30px; }
+@supports (corner-shape: squircle) {
+  /* angoli continui come su iOS: a parità di raggio la curva parte prima e finisce più morbida */
+  .bc, .deck > i, .bc-panel, .dk-note { corner-shape: superellipse(1.6); }
+}
+/* spostare a mano: la carta si stacca, un po' più grande, sopra alle altre */
+.board-plane > .bw { -webkit-touch-callout: none; }
+.board-plane > .bw.lifted { z-index: var(--z-panel); transition: none; }
+.board-plane > .bw.lifted > * { transform: scale(1.05) rotate(-1.5deg); box-shadow: 0 30px 60px rgba(0, 0, 0, 0.45); transition: transform 0.25s var(--ease-ios), box-shadow 0.25s var(--ease-ios); cursor: grabbing; }
+.board.moving, #collage.moving .board { cursor: grabbing; }
+@media (prefers-reduced-motion: reduce) { .board-plane > .bw.lifted > * { transform: none; transition: none; } }
+@media (prefers-contrast: more) { .bc { border: 2px solid color-mix(in srgb, var(--ink-c) 60%, transparent); } }

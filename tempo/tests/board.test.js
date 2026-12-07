@@ -49,17 +49,40 @@ test('dayBox: una pillola per attività e impegno, nell\'ordine, con le fatte', 
 test('cardSize: dentro i limiti anche con titoli lunghissimi', () => {
   for (const t of ['', 'x', 'a'.repeat(300)]) {
     const s = cardSize({ id: t, title: t });
-    assert.ok(s.w >= 132 && s.w <= 250 && s.h >= 108 && s.h <= 184, JSON.stringify(s));
+    assert.ok(s.w >= 132 && s.w <= 250 && s.h >= 108 && s.h <= 260, JSON.stringify(s));
   }
 });
 
-test('cardSize: due ore sono più grandi di un quarto d\'ora, conclusa più piccola, impegno più largo', () => {
+test('cardSize: due ore sono più grandi di un quarto d\'ora; da 40 minuti o con foto c\'è il riquadro colorato', () => {
   const area = (s) => s.w * s.h;
   const base = { id: 'same', title: 'Lavoro' };
   assert.ok(area(cardSize({ ...base, minutes: 120 })) > area(cardSize({ ...base, minutes: 15 })));
-  assert.ok(area(cardSize({ ...base, minutes: 120, done: true })) < area(cardSize({ ...base, minutes: 120 })));
-  const ev = cardSize({ ...base, type: 'event', start: '09:00', end: '10:00' });
-  assert.ok(ev.w > ev.h);
+  assert.equal(cardSize({ ...base, minutes: 15 }).panel, false);
+  assert.equal(cardSize({ ...base, minutes: 45 }).panel, true);
+  assert.equal(cardSize({ ...base, minutes: 15, image: 'x' }).panel, true);
+  assert.ok(cardSize({ ...base, title: 'Un titolo davvero molto lungo' }).h > cardSize(base).h, 'un titolo lungo aggiunge una riga');
+});
+
+test('layoutBoard: una carta spostata a mano resta lì, le altre si scansano', () => {
+  const items = Array.from({ length: 6 }, (_, i) => ({ key: 'k' + i, w: 150, h: 130 }));
+  const a = layoutBoard(items, { gap: 24 });
+  const target = { x: a.rects.k1.x + 40, y: a.rects.k1.y + 30 }; // sopra a un'altra carta
+  const b = layoutBoard(items, { gap: 24, prev: a.rects, pinned: { k5: target } });
+  assert.equal(b.rects.k5.x, target.x); assert.equal(b.rects.k5.y, target.y);
+  const rs = Object.values(b.rects);
+  for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) {
+    const p = rs[i], q = rs[j];
+    assert.ok(p.x + p.w + 23 <= q.x || q.x + q.w + 23 <= p.x || p.y + p.h + 23 <= q.y || q.y + q.h + 23 <= p.y, 'si sovrappongono');
+  }
+});
+
+test('layoutBoard: una carta lasciata sul box ne esce dal lato più vicino; un posto non valido si ignora', () => {
+  const items = [{ key: 'a', w: 150, h: 130 }, { key: 'b', w: 150, h: 130 }];
+  const r = layoutBoard(items, { gap: 24, box: { w: 200, h: 200 }, pinned: { a: { x: 10, y: -60 }, b: { x: NaN, y: 0 } } });
+  const box = r.box, p = r.rects.a;
+  assert.ok(p.x >= box.x + box.w + 23 || p.x + p.w <= box.x - 23 || p.y >= box.y + box.h + 23 || p.y + p.h <= box.y - 23, 'è ancora sul box');
+  assert.equal(p.y, -60, 'esce di lato, alla stessa altezza');
+  assert.ok(r.rects.b, 'la carta con un posto non valido trova comunque posto');
 });
 
 test('layoutBoard: le carte già sulla lavagna restano dove sono, le nuove trovano posto', () => {

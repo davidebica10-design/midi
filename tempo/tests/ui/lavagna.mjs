@@ -85,7 +85,7 @@ const misure = (page) => page.evaluate(() => {
     if (a.x < b.x + b.w - 1 && b.x < a.x + a.w - 1 && a.y < b.y + b.h - 1 && b.y < a.y + a.h - 1) overlap++;
   }
   return {
-    box: r(box), vw: innerWidth, vh: innerHeight, overlap, cards: document.querySelectorAll('#board .bc').length,
+    box: r(box), vw: innerWidth, vh: innerHeight, overlap, cards: document.querySelectorAll('#board .bc').length, decks: document.querySelectorAll('#board .deck').length,
     pills: document.querySelectorAll('.db-pill').length, pillsDone: document.querySelectorAll('.db-pill.done').length,
     done: document.querySelectorAll('#board .bc.done').length, n: document.querySelector('.db-n')?.textContent, m: document.querySelector('.db-m')?.textContent,
     plane: document.querySelector('#board-plane').style.transform, sheet: !document.querySelector('#sheet').hidden,
@@ -100,7 +100,8 @@ for (const scheme of ['dark', 'light']) {
   const m = await misure(page);
   if (shotsDir) await page.screenshot({ path: path.join(shotsDir, `lavagna-${scheme}.png`) });
   check(m.n === '10' && m.m === 'Dicembre', `${s}: il box doveva dire 10 Dicembre (${m.n} ${m.m})`);
-  check(m.cards === 10 && m.pills === 10, `${s}: 10 carte e 10 pillole attese (${m.cards} carte, ${m.pills} pillole)`);
+  check(m.cards === 8 && m.decks === 1 && m.pills === 10, `${s}: 8 carte, 1 mazzo (Moodboard, 2 carte) e 10 pillole attese (${m.cards} carte, ${m.decks} mazzi, ${m.pills} pillole)`);
+  check(await page.isVisible('#tabbar') && await page.isVisible('#fab-add') && (await page.evaluate(() => getComputedStyle(document.querySelector('#composer')).opacity)) === '0', `${s}: in basso dovevano esserci Oggi | Calendario e «+», non la barra di scrittura`);
   check(m.done === 2 && m.pillsDone === 2, `${s}: 2 fatte e 2 pillole fatte attese (${m.done}, ${m.pillsDone})`);
   check(m.overlap === 0, `${s}: ${m.overlap} sovrapposizioni tra carte e box`);
   const cx = m.box.x + m.box.w / 2, cy = m.box.y + m.box.h / 2;
@@ -138,11 +139,58 @@ for (const scheme of ['dark', 'light']) {
   check((await misure(page)).sheet, `${s}: il tocco su una carta doveva aprire il foglio`);
   await page.keyboard.press('Escape'); await quieta(page);
 
+  // il mazzo si apre con un tocco: le sue carte si spargono sulla lavagna
+  await page.evaluate(() => document.querySelector('#board .deck').click()); await quieta(page);
+  const aperto = await misure(page);
+  check(aperto.decks === 0 && aperto.cards === 10 && aperto.overlap === 0, `${s}: aperto il mazzo dovevano esserci 10 carte senza sovrapposizioni (${aperto.cards} carte, ${aperto.decks} mazzi, ${aperto.overlap} sovrapposizioni)`);
+
+  // «+» apre la scrittura
+  await page.click('#fab-add'); await quieta(page);
+  check(await page.evaluate(() => document.querySelector('#app').classList.contains('bar-open') && document.activeElement?.id === 'input'), `${s}: «+» doveva aprire la barra di scrittura`);
+  await page.keyboard.press('Escape'); await page.evaluate(() => document.activeElement?.blur()); await quieta(page);
+
   // il box apre il calendario
   await page.click('.db-date'); await quieta(page);
   check(await page.evaluate(() => document.querySelector('#app').classList.contains('mode-overview')), `${s}: il box doveva aprire il calendario`);
   check(errs.length === 0, `${s}: errori in console: ${errs.join(' | ')}`);
   check(fuori.length === 0, `${s}: richieste fuori: ${fuori.join(' ')}`);
+  await ctx.close();
+}
+
+// carte colorate (raggio 48) che si tengono premute e si spostano; restano dove le metti, anche riaprendo
+{
+  const { ctx, page, errs } = await apri('dark', { touch: false });
+  const look = await page.evaluate(() => [...document.querySelectorAll('#board .bc:not(.done):not(.gone)')].map((c) => { const st = getComputedStyle(c); return { r: st.borderTopLeftRadius, bg: st.backgroundImage, ink: getComputedStyle(c.querySelector('.bc-title')).color, cls: c.className }; }));
+  check(look.length && look.every((l) => l.r === '48px'), `spostare: tutte le carte dovevano avere raggio 48 (${[...new Set(look.map((l) => l.r))].join(', ')})`);
+  check(look.every((l) => l.bg.includes('gradient') && !/250, 250, 250/.test(l.bg)), 'spostare: le carte dovevano essere nel loro colore, non bianche');
+  check(look.filter((l) => l.cls.includes('ink-light')).every((l) => l.ink === 'rgb(247, 248, 252)') && look.filter((l) => l.cls.includes('ink-dark')).every((l) => l.ink === 'rgb(21, 21, 21)'), 'spostare: il testo doveva essere chiaro sui colori scuri e scuro su quelli chiari');
+  const k = await page.evaluate(() => [...document.querySelectorAll('#board .bw')].find((w) => w.querySelector('.bc:not(.done)'))?.dataset.k);
+  const pos = () => page.evaluate((k) => { const w = document.querySelector(`.bw[data-k="${CSS.escape(k)}"]`); return { x: parseFloat(w.style.left), y: parseFloat(w.style.top) }; }, k);
+  const da = await pos();
+  const t = await page.$(`.bw[data-k="${k}"] .bc-title`);
+  const b = await t.boundingBox();
+  await page.mouse.move(b.x + 10, b.y + 5); await page.mouse.down();
+  await page.clock.runFor(350);
+  check(await page.evaluate((k) => document.querySelector(`.bw[data-k="${CSS.escape(k)}"]`).classList.contains('lifted'), k), 'spostare: tenendo premuto la carta doveva staccarsi');
+  await page.mouse.move(b.x + 10 - 140, b.y + 5 + 330, { steps: 10 }); await page.mouse.up();
+  await quieta(page);
+  const a1 = await pos();
+  const m = await misure(page);
+  check(Math.abs(a1.x - da.x + 140) < 30 || Math.abs(a1.y - da.y - 330) < 30, `spostare: la carta doveva restare dove l'hai lasciata (${JSON.stringify(da)} → ${JSON.stringify(a1)})`);
+  check(!m.sheet, 'spostare: lasciare la carta non doveva aprirla');
+  check(m.overlap === 0, `spostare: ${m.overlap} sovrapposizioni dopo lo spostamento`);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('tempo.board.v1') || '{}'));
+  check(saved['2026-12-10']?.[k], `spostare: il posto doveva restare sul telefono (${JSON.stringify(saved)})`);
+  check(!JSON.stringify(JSON.parse(await page.evaluate(() => localStorage.getItem('tempo.v1')))).includes('board.v1') , 'spostare: i dati dell\'app non dovevano cambiare');
+  await page.reload(); await page.waitForSelector('#board .day-box'); await quieta(page);
+  const a2 = await pos();
+  check(a2.x === a1.x && a2.y === a1.y, `spostare: riaprendo la carta doveva essere ancora lì (${JSON.stringify(a1)} → ${JSON.stringify(a2)})`);
+  // da tastiera: Alt + freccia
+  await page.focus(`.bw[data-k="${k}"] .bc`); await page.keyboard.press('Alt+ArrowRight'); await quieta(page);
+  const a3 = await pos();
+  check(a3.x >= a2.x + 20 || a3.y !== a2.y, `spostare: Alt + freccia doveva spostare la carta (${JSON.stringify(a2)} → ${JSON.stringify(a3)})`);
+  check(errs.length === 0, `spostare: errori in console: ${errs.join(' | ')}`);
+  if (shotsDir) await page.screenshot({ path: path.join(shotsDir, 'lavagna-spostata.png') });
   await ctx.close();
 }
 

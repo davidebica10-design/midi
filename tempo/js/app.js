@@ -12,7 +12,7 @@ import { goalFit, planSummary, horizonFor, trackLate } from './goals.js';
 import { validatePlan } from './templates.js';
 import { learnedObservations, learnedList, forgetLearned, updateDurations, dropRestDay } from './learn.js';
 import * as vm from './viewmodel.js';
-import { boardColor, cardSize, layoutBoard, dayBox, clampPan, gaugeSegments } from './board.js';
+import { boardColor, cardSize, layoutBoard, dayBox, clampPan, gaugeSegments, decksOf, initials } from './board.js';
 import { plural, windowLabel, durLabel } from './format.js';
 import { runTurn, localParse, MODELS, claudeGoalPlan, withTimeout, askSystem, claudeAsk } from './ai.js';
 import { runOpenTurn, openGoalPlan, openAsk, preloadLocal, listModels, testOnline, presetOf, DEFAULT_PRESET, LOCAL_MODELS, ONLINE_PRESETS, webgpuAvailable, localModelLoaded, onlineComplete, heavyComplete } from './ai-open.js';
@@ -916,21 +916,59 @@ const BOARD_S = { min: 0.5, max: 1.6 };
 let bp = { x: 0, y: -24, s: 1 }, boardRects = {}, boardBox = null, boardBounds = null, boardFor = '', boardKeys = new Set(), boardPills = new Set(), lastBoardHtml = '';
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function boardCardHtml(c, i, gone) {
+// Figma 36-928: carte chiare; le lunghe hanno in alto il riquadro colorato (o la foto) con ora e spunta sopra,
+// le brevi hanno ora e spunta in riga; sotto il titolo e il progetto con il suo quadratino di colore.
+function boardCardHtml(c, i, gone, panel) {
   const { hex, ink } = boardColor(c);
   const isTask = c.type === 'task', isEvent = c.type === 'event', done = !!c.done;
   const waiting = inviteWaiting(c.itemId || c.id);
   const ck = isEvent && c.checklist?.length ? `${c.checklist.filter((x) => x.done).length} di ${c.checklist.length} nella lista` : '';
-  const sub = done ? `Fatto alle ${c.doneAt}` : waiting ? 'in attesa di risposta' : ck || c.project?.name || (isEvent ? `fino alle ${c.end}` : durLabel(c.minutes));
+  const sub = done ? `Fatto alle ${c.doneAt}` : waiting ? 'in attesa di risposta' : ck || (isEvent ? `fino alle ${c.end}` : durLabel(c.minutes));
+  const meta = c.project ? `${c.project.name} · ${sub}` : sub;
+  const cat = safeColor(c.project?.color) || hex;
   const kind = isEvent ? (c.recurring ? 'Impegno ricorrente' : 'Impegno fisso') : 'Attività';
   const when = done ? `fatta alle ${c.doneAt}` : isEvent ? `dalle ${c.start} alle ${c.end}` : `alle ${c.start}, ${durLabel(c.minutes)}`;
   const name = `${kind}: ${c.title}, ${when}${waiting ? ', in attesa di risposta' : ''}${c.project ? ', ' + c.project.name : ''}`;
-  const cls = ['bc', `ink-${ink}`, done ? 'done' : '', gone && !done ? 'gone' : '', c.image ? 'photo' : '', changedIds.has(c.itemId) ? 'flash' : ''].filter(Boolean).join(' ');
+  const cls = ['bc', 'ink-' + ink, panel ? 'has-panel' : 'compact', done ? 'done' : '', gone && !done ? 'gone' : '', changedIds.has(c.itemId) ? 'flash' : ''].filter(Boolean).join(' ');
   const check = isTask ? `<button type="button" class="bc-check" data-check="${esc(c.id)}" aria-label="${done ? 'Riapri' : 'Segna come fatta'}: ${esc(c.title)}" aria-pressed="${done}"><i>${ICON_CHECK}</i></button>` : '';
+  const top = `<div class="bc-top"><span class="bc-time">${esc(c.start || '')}</span>${check}</div>`;
   return `<div class="${cls}" role="button" tabindex="0" data-item="${esc(c.id)}" style="--bc:${hex};--i:${i}" aria-label="${esc(name)}">
-    ${c.image ? `<div class="bc-img">${imgTag(c.image)}</div>` : ''}
-    <div class="bc-top"><span class="bc-time">${esc(c.start || '')}</span>${check}</div>
-    <div class="bc-txt"><b class="bc-title">${c.important ? '<i class="imp" title="Importante"></i>' : ''}${esc(c.title)}</b><span class="bc-sub">${esc(sub)}</span></div>
+    ${panel ? `<div class="bc-panel">${c.image ? imgTag(c.image) : ''}${top}</div>` : top}
+    <div class="bc-txt"><b class="bc-title">${c.important ? '<i class="imp" title="Importante"></i>' : ''}${esc(c.title)}</b><span class="bc-meta">${c.project ? `<i class="bc-cat" style="background:${cat}" aria-hidden="true"></i>` : ''}<span>${esc(meta)}</span></span></div>
+  </div>`;
+}
+
+// Le carte che sposti a mano restano dove le metti, giorno per giorno. È solo aspetto della pagina:
+// sta in un posto a parte del telefono (non nei tuoi dati, non nella sincronizzazione) e dopo due settimane si dimentica.
+const PINS_KEY = 'tempo.board.v1';
+function readPins() { try { const o = JSON.parse(localStorage.getItem(PINS_KEY) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } }
+function pinsFor(day) {
+  const d = readPins()[day], out = {};
+  if (d && typeof d === 'object') for (const [k, p] of Object.entries(d)) if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) out[k] = { x: p.x, y: p.y };
+  return out;
+}
+function savePin(day, key, p) {
+  const all = readPins();
+  all[day] = { ...(all[day] && typeof all[day] === 'object' ? all[day] : {}) };
+  if (p) all[day][key] = { x: Math.round(p.x), y: Math.round(p.y) }; else delete all[day][key];
+  const cut = addDays(today(), -14);
+  for (const d of Object.keys(all)) if (d < cut || !Object.keys(all[d] || {}).length) delete all[d];
+  try { localStorage.setItem(PINS_KEY, JSON.stringify(all)); } catch { /* spazio pieno: resta per questa volta */ }
+}
+
+// Il mazzo di un progetto: due tessere inclinate nel colore del progetto, l'ora e la spunta della prossima,
+// sotto la nota con le iniziali, il progetto e il titolo. Un tocco lo apre: le carte si spargono sulla lavagna.
+let openDecks = new Set();
+function deckHtml(d, i) {
+  const next = d.cards[0];
+  const { hex } = boardColor(next);
+  const col = safeColor(d.project.color) || hex;
+  const check = next.type === 'task' ? `<button type="button" class="bc-check" data-check="${esc(next.id)}" aria-label="Segna come fatta: ${esc(next.title)}" aria-pressed="false"><i>${ICON_CHECK}</i></button>` : '';
+  const label = `${d.project.name}: ${d.cards.length} carte, la prossima è ${next.title} alle ${next.start}. Apri il mazzo`;
+  return `<div class="deck" role="button" tabindex="0" data-deck="${esc(d.id)}" style="--dc:${col};--i:${i}" aria-label="${esc(label)}">
+    <i class="dk-t1" aria-hidden="true"></i><i class="dk-t2" aria-hidden="true"></i>
+    <div class="dk-top"><span class="bc-time">${esc(next.start || '')}</span>${check}</div>
+    <div class="dk-note"><span class="dk-av" aria-hidden="true">${esc(initials(d.project.name))}</span><span class="dk-tx"><small>${esc(d.project.name)} · ${d.cards.length}</small><b>${esc(next.title)}</b></span></div>
   </div>`;
 }
 
@@ -977,7 +1015,7 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
   const first = !app.classList.contains('board-mode');
   app.classList.add('board-mode');
   lastDayHtml = ''; // tornando alle colonne si ridisegna
-  if (boardFor !== v.day) { boardFor = v.day; bp = { x: 0, y: homeY(), s: bp.s }; boardKeys = new Set(); boardPills = new Set(); boardRects = {}; boardBox = null; animate = true; }
+  if (boardFor !== v.day) { boardFor = v.day; bp = { x: 0, y: homeY(), s: bp.s }; boardKeys = new Set(); boardPills = new Set(); boardRects = {}; boardBox = null; openDecks = new Set(); animate = true; }
 
   // le voci della lavagna, nell'ordine in cui si avvicinano al centro
   const entries = [];
@@ -986,15 +1024,24 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
   for (const w of sc?.widgets || []) entries.push({ key: 'w:' + w.id, w: 230, html: sceneCardHtml(w, sc, entries.length, 0) });
   for (const o of v.observations) entries.push({ key: 'o:' + o.id, w: 240, html: cardHtml({ ...o, type: 'obs', r: 0 }, entries.length) });
   // vicino al box quello che resta da fare; le concluse più in là (le pillole restano in ordine di orario)
-  // ogni carta si mette accanto a quella che la precede nella giornata (near): un percorso intorno al box
-  const onBoard = [], later = [];
+  // ogni carta si mette accanto a quella che la precede nella giornata (near): un percorso intorno al box;
+  // le carte da fare di uno stesso progetto stanno in un mazzo finché non lo apri
+  const decks = new Map();
+  for (const d of decksOf(v.cards, concluded)) if (!openDecks.has(d.id)) for (const c of d.cards) decks.set(c.id, d);
+  const onBoard = [], later = [], dealt = new Set();
   let prevKey = null;
   for (const c of v.cards) {
     if (c.type === 'pause') continue;
     if (c.type === 'task' || c.type === 'event') {
       onBoard.push(c);
+      const d = decks.get(c.id);
+      if (d) {
+        if (!dealt.has(d.id)) { dealt.add(d.id); entries.push({ key: 'deck:' + d.id, near: prevKey, w: 210, h: 210, html: deckHtml(d, entries.length) }); prevKey = 'deck:' + d.id; }
+        continue;
+      }
       const gone = concluded(c);
-      (gone ? later : entries).push({ key: c.id, gone, near: prevKey, ...cardSize({ ...c, gone }), html: boardCardHtml(c, entries.length + later.length, gone) });
+      const sz = cardSize({ ...c, gone });
+      (gone ? later : entries).push({ key: c.id, gone, near: prevKey, w: sz.w, h: sz.h, html: boardCardHtml(c, entries.length + later.length, gone, sz.panel) });
       prevKey = c.id;
     } else entries.push({ key: (c.type === 'missed' ? 'm:' : c.type === 'unscheduled' ? 'u:' : 'x:') + (c.id || c.at || c.a), w: 230, html: cardHtml({ ...c, r: 0 }, entries.length) });
   }
@@ -1033,7 +1080,7 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
   const prev = {};
   for (const it of items) { const p = boardRects[it.key]; if (p && p.gone === it.gone) prev[it.key] = p; }
   const area = visibleArea(board);
-  const { rects, box: br, bounds } = layoutBoard(items, { box: bsz, gap: 14, prev, prevBox: boardBox, aspect: Math.min(2, Math.max(0.45, area.w / Math.max(1, area.h))) });
+  const { rects, box: br, bounds } = layoutBoard(items, { box: bsz, gap: 24, /* carte sparse, come nel disegno */ prev, pinned: pinsFor(v.day), prevBox: boardBox, aspect: Math.min(2, Math.max(0.45, area.w / Math.max(1, area.h))) });
   boxEl.style.left = `${br.x + br.w / 2}px`; boxEl.style.top = `${br.y + br.h / 2}px`; // il box si posiziona dal centro: cresce e cala restando lì
   boardBox = { w: bsz.w, h: bsz.h };
   const moved = [];
@@ -1060,11 +1107,14 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
   if (live) playLive(live.key); else livePlayed = '';
 }
 
+/** Ridispone la lavagna (dopo che hai spostato una carta) senza cambiare il resto della pagina. */
+function relayoutBoard() { lastBoardHtml = ''; renderDayView(false); }
+
 /** La parte della lavagna che si vede davvero: tra i pulsanti in alto e la barra in basso. */
 function visibleArea(board = $('#board')) {
   const b = board?.getBoundingClientRect() || { top: 0, bottom: innerHeight, width: innerWidth, height: innerHeight };
   const top = Math.max(b.top, $('.topbar')?.getBoundingClientRect().bottom || b.top);
-  const bar = $('#composer')?.getBoundingClientRect();
+  const bar = (document.querySelector('#app.board-mode:not(.bar-open)') ? $('#tabbar') : $('#composer'))?.getBoundingClientRect();
   const bottom = bar && bar.top > b.top ? Math.min(b.bottom, bar.top) : b.bottom;
   return { w: b.width, h: Math.max(100, bottom - top), top: top - b.top, bottom: b.bottom - bottom };
 }
@@ -1110,8 +1160,23 @@ function bindBoard() {
     if (!on() || composing || (e.pointerType === 'mouse' && e.button !== 0)) return;
     cancelAnimationFrame(raf);
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pts.size === 1) { g = { x0: e.clientX, y0: e.clientY, px: bp.x, py: bp.y, pan: false, lx: e.clientX, ly: e.clientY, lt: performance.now(), vx: 0, vy: 0 }; moved = false; }
+    if (pts.size === 1) {
+      g = { x0: e.clientX, y0: e.clientY, px: bp.x, py: bp.y, pan: false, lx: e.clientX, ly: e.clientY, lt: performance.now(), vx: 0, vy: 0 }; moved = false;
+      // tieni premuto una carta: si stacca e la sposti dove vuoi
+      const w = e.target.closest('.bw'), pid = e.pointerId;
+      if (w && w.dataset.k && !e.target.closest('button, a, input, textarea, select')) {
+        g.hold = setTimeout(() => {
+          if (!g || g.pan || g.pinch) return;
+          g.drag = { el: w, x: parseFloat(w.style.left) || 0, y: parseFloat(w.style.top) || 0 };
+          moved = true; w.classList.add('lifted'); col.classList.add('moving');
+          try { col.setPointerCapture(pid); } catch { /* il dito si è già alzato */ } // anche passando sopra la barra in basso
+          try { navigator.vibrate?.(8); } catch { /* niente vibrazione */ }
+        }, 280);
+      }
+    }
     else if (pts.size === 2) {
+      clearTimeout(g?.hold);
+      if (g?.drag) dropCard(g.drag, false);
       const [a, b] = [...pts.values()];
       g = { pinch: true, d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, base: { ...bp }, want: bp.s };
       moved = true;
@@ -1129,7 +1194,8 @@ function bindBoard() {
       return;
     }
     const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
-    if (!g.pan && Math.hypot(dx, dy) > 8) { g.pan = true; moved = true; col.classList.add('panning'); }
+    if (g.drag) { g.drag.el.style.left = `${g.drag.x + dx / bp.s}px`; g.drag.el.style.top = `${g.drag.y + dy / bp.s}px`; return; }
+    if (!g.pan && Math.hypot(dx, dy) > 8) { clearTimeout(g.hold); g.pan = true; moved = true; col.classList.add('panning'); }
     if (!g.pan) return;
     const now = performance.now(), dt = Math.max(1, now - g.lt);
     g.vx = g.vx * 0.7 + ((e.clientX - g.lx) / dt) * 0.3; g.vy = g.vy * 0.7 + ((e.clientY - g.ly) / dt) * 0.3;
@@ -1137,8 +1203,21 @@ function bindBoard() {
     bp = { ...bp, x: g.px + dx, y: g.py + dy };
     applyPan();
   });
+  // la carta lasciata resta lì; le altre si scansano se serve
+  const dropCard = (d, keep = true) => {
+    d.el.classList.remove('lifted'); col.classList.remove('moving');
+    const k = d.el.dataset.k, old = boardRects[k];
+    const x = parseFloat(d.el.style.left), y = parseFloat(d.el.style.top);
+    if (!keep || !old || !Number.isFinite(x) || !Number.isFinite(y)) { if (old) { d.el.style.left = `${old.x}px`; d.el.style.top = `${old.y}px`; } return; }
+    if (Math.hypot(x - old.x, y - old.y) < 4) return;
+    savePin(boardFor, k, { x, y });
+    boardRects[k] = { ...old, x: Math.round(x), y: Math.round(y) };
+    relayoutBoard();
+  };
   const up = (e) => {
     if (!pts.delete(e.pointerId) || !g) return;
+    clearTimeout(g.hold);
+    if (g.drag) { const d = g.drag; g = null; pts.clear(); dropCard(d, e.type === 'pointerup'); return; }
     if (g.pinch) {
       if (pts.size === 1) { const [p] = [...pts.values()]; const want = g.want; g = { x0: p.x, y0: p.y, px: bp.x, py: bp.y, pan: true, lx: p.x, ly: p.y, lt: performance.now(), vx: 0, vy: 0, want }; return; }
       if (g.want < BOARD_S.min * 0.8) openOverview(); // stringendo oltre il minimo si passa al calendario
@@ -1164,6 +1243,19 @@ function bindBoard() {
     if (e.ctrlKey) zoomAt(bp.s * Math.exp(-e.deltaY / 200), e.clientX, e.clientY);
     else { bp = { ...bp, x: bp.x - e.deltaX, y: bp.y - e.deltaY }; applyPan(); }
   }, { passive: false });
+  // da tastiera: Alt + frecce sposta la carta che ha il focus, come trascinarla
+  col.addEventListener('keydown', (e) => {
+    if (!on() || !e.altKey || !e.key.startsWith('Arrow')) return;
+    const w = e.target.closest('.bw'), old = w && boardRects[w.dataset.k];
+    if (!old) return;
+    e.preventDefault();
+    const st = 24, x = old.x + (e.key === 'ArrowLeft' ? -st : e.key === 'ArrowRight' ? st : 0), y = old.y + (e.key === 'ArrowUp' ? -st : e.key === 'ArrowDown' ? st : 0);
+    const k = w.dataset.k;
+    savePin(boardFor, k, { x, y });
+    boardRects[k] = { ...old, x, y };
+    relayoutBoard();
+    requestAnimationFrame(() => col.querySelector(`.bw[data-k="${CSS.escape(k)}"] [tabindex="0"], .bw[data-k="${CSS.escape(k)}"] [role="button"]`)?.focus({ preventScroll: true }));
+  });
   // da tastiera: la carta che prende il focus viene in vista
   col.addEventListener('focusin', (e) => {
     if (!on() || moved) return;
@@ -1176,6 +1268,8 @@ function bindBoard() {
   col.addEventListener('click', (e) => {
     if (!on()) return;
     if (e.target.closest('[data-box]')) { e.stopPropagation(); openOverview(); return; }
+    const dk = e.target.closest('[data-deck]');
+    if (dk && !e.target.closest('[data-check]')) { e.stopPropagation(); openDecks.add(dk.dataset.deck); renderDayView(false); return; }
     const p = e.target.closest('[data-pill]');
     if (p) {
       e.stopPropagation();
@@ -1185,6 +1279,14 @@ function bindBoard() {
       if (card) { card.classList.remove('ping'); void card.offsetWidth; card.classList.add('ping'); }
     }
   });
+  col.addEventListener('keydown', (e) => {
+    const dk = (e.key === 'Enter' || e.key === ' ') && e.target.dataset?.deck;
+    if (dk) { e.preventDefault(); openDecks.add(dk); renderDayView(false); col.querySelector('.bw .bc')?.focus({ preventScroll: true }); }
+  });
+  // la barra in basso della lavagna: Oggi | Calendario, e «+» che apre la scrittura
+  $('#tab-cal').addEventListener('click', () => openOverview());
+  $('#tab-today').addEventListener('click', () => { bp = { x: 0, y: homeY(), s: 1 }; applyPan(true); });
+  $('#fab-add').addEventListener('click', () => openBar());
   $('#board-home').addEventListener('click', () => { bp = { x: 0, y: homeY(), s: 1 }; applyPan(true); });
   addEventListener('resize', () => { if (on()) applyPan(); });
 }
@@ -3552,7 +3654,7 @@ function bind() {
   bindPinch();
   bindSwipes();
   bindBoard();
-  bindCards($('#collage'), { canStart: () => mode === 'day' && !composing, scroller: $('#day-scroll') });
+  bindCards($('#collage'), { canStart: () => mode === 'day' && !composing && !boardMode(), scroller: $('#day-scroll') });
   for (const sc of ['#day-scroll', '#cal-scroll', '#sum-scroll', '#rc-scroll']) $(sc).addEventListener('scroll', glowSoon, { passive: true });
   addEventListener('resize', glowSoon);
 
