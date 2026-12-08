@@ -44,7 +44,7 @@ const BRUNO_LIBERO = () => [task('tb1', 'Leggere il manuale', 30)];
 // ...oppure con impegni fissi: uno in conflitto con la cena (domani 03:30), uno che occupa le prime fasce libere (08:00).
 const BRUNO_PIENO = () => [task('tb1', 'Leggere il manuale', 30), ev('eb1', SEGRETO, DOMANI, 3, 30, 60), ev('eb2', DENTISTA, DOMANI, 8, 0, 60), ev('eb3', 'Corso serale', OGGI, 22, 0, 60)];
 
-const stato = (items, { onboarded = true, settings = {} } = {}) => ({ schema: 5, onboarded, items, focus: null, settings, stats: { createdAt: NOW - 864e5 * 20, lastOpenAt: NOW - 6e4, backupShownOn: OGGI, exportedEdits: 0, edits: 0 } });
+const stato = (items, { onboarded = true, settings = {} } = {}) => ({ schema: 5, onboarded, items, focus: null, settings, prefs: { ui: { board: false } }, stats: { createdAt: NOW - 864e5 * 20, lastOpenAt: NOW - 6e4, backupShownOn: OGGI, exportedEdits: 0, edits: 0 } });
 
 // ---- le stesse conversioni, fatte qui a mano (offset fissi), per non dipendere dal codice che si prova ----
 const ts = (d, min, tz) => { const [y, m, dd] = d.split('-').map(Number); return Date.UTC(y, m - 1, dd, 0, min - UTC_OFF[tz]); };
