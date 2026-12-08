@@ -162,6 +162,8 @@ for (const scheme of ['dark', 'light']) {
   // «Chiedi a Tempo» apre la scrittura
   await page.click('#fab-add'); await quieta(page);
   check(await page.evaluate(() => document.querySelector('#app').classList.contains('bar-open') && document.activeElement?.id === 'input'), `${s}: «Chiedi a Tempo» doveva aprire la barra di scrittura`);
+  const conv = await page.evaluate(() => ({ plane: getComputedStyle(document.querySelector('#board-plane')).opacity, sum: document.querySelector('#mini-sum').style.clipPath.startsWith('path(') }));
+  check(conv.plane === '0' && conv.sum, `${s}: chiedendo, le carte dovevano lasciare il posto e il riepilogo avere gli angoli continui (${JSON.stringify(conv)})`);
   await page.keyboard.press('Escape'); await page.evaluate(() => document.activeElement?.blur()); await quieta(page);
 
   // il box apre il calendario
@@ -217,7 +219,7 @@ for (const scheme of ['dark', 'light']) {
   const { ctx, page, errs } = await apri('light');
   const info = await page.evaluate(() => ({ acts: [...document.querySelectorAll('#board .bc-act')].map((b) => b.closest('.bc').querySelector('.bc-title').textContent + ':' + b.dataset.cact), sum: [...document.querySelectorAll('.db-sum')].map((e) => e.textContent), chips: document.querySelectorAll('#board .bc-chip').length, desc: [...document.querySelectorAll('#board .bc-desc')].map((e) => e.textContent) }));
   check(info.acts.length === 1 && /Call con Luana:start/.test(info.acts[0]), `carte: un solo pulsante, sulla prossima cosa (${info.acts.join(', ')})`);
-  check(info.sum[0] === '2 di 10 fatte' && /Poi Call con Luana alle 09:00/.test(info.sum[1] || ''), `box: doveva dire a che punto sei e cosa viene dopo (${info.sum.join(' | ')})`);
+  check(info.sum[0] === '2 di 7 fatte' && /Poi Call con Luana alle 09:00/.test(info.sum[1] || ''), `box: doveva dire a che punto sei e cosa viene dopo (${info.sum.join(' | ')})`);
   check(info.chips >= 1 && info.desc.includes('Lista già pronta'), `carte: allegati e note attesi (${info.chips} allegati, ${info.desc.join(' | ')})`);
   await page.click('#board .bc-act'); await quieta(page);
   const st = await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('tempo.v1')); return { focus: s.focus?.itemId, status: s.items.find((x) => x.title === 'Call con Luana')?.status }; });

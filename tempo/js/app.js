@@ -915,7 +915,7 @@ function renderDayView(animate, opts = {}) {
 const boardMode = () => state.prefs.ui?.board !== false;
 const BOARD_S = { min: 0.4, max: 1.6 };
 // gli elementi con gli angoli continui (raggio da data-sq, altrimenti 48)
-const SQ_SEL = '.bc, .bc-tile, .bc-panel, .day-box, .deck > i, .dk-note, .bw > .pc, #bfx-card, .bfx-date';
+const SQ_SEL = '.bc, .bc-tile, .bc-panel, .day-box, .deck > i, .dk-note, .bw > .pc, #bfx-card, .bfx-date, #app.board-mode .mini-sum, #app.board-mode .reply-card';
 let boardCardMap = new Map();
 let bp = { x: 0, y: -24, s: 1 }, boardRects = {}, boardBox = null, boardBounds = null, boardFor = '', boardKeys = new Set(), boardPills = new Set(), lastBoardHtml = '';
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1006,6 +1006,11 @@ function deckHtml(d, i) {
   </div>`;
 }
 
+/** «2 di 7 fatte»: conta le attività (gli impegni fissi non si «fanno»), come il riepilogo della barra. */
+function tasksDone(v) {
+  const t = v.cards.filter((c) => c.type === 'task');
+  return t.length ? `${t.filter((c) => c.done).length} di ${t.length} fatte` : 'niente da fare';
+}
 function dayBoxHtml(b, v, fresh, enter, live, next = null) {
   const pills = b.pills.map((p, j) => `<button type="button" class="db-pill${p.done ? ' done' : ''}${live && p.key === live.key ? ' cur' : ''}${fresh.has(p.key) ? ' new' : ''}" data-pill="${esc(p.key)}" style="--pc:${p.color};--j:${j}" aria-label="${esc(`${p.title}${p.done ? ', fatta' : ''}${live && p.key === live.key ? ', in corso' : ''}: mostrala sulla lavagna`)}"></button>`).join('');
   const what = b.total ? `${b.done} di ${b.total} fatte` : 'niente in programma';
@@ -1019,7 +1024,7 @@ function dayBoxHtml(b, v, fresh, enter, live, next = null) {
   return `<div class="dbx" data-k="boxw"><div class="day-box${b.pills.length > 8 ? ' many' : ''}${enter ? ' in' : ''}${live ? ' live' : ''}" data-k="box"${live ? ` style="--lc:${live.color}" data-step="${live.key === livePlayed ? liveStep : -1}"` : ''}>
     ${gauge}<button type="button" class="db-date" data-box="1" aria-label="${esc(`${b.n} ${b.month}, ${what}. Apri il calendario`)}"><b class="db-n">${b.n}</b><span class="db-m">${esc(b.month)}</span></button>
     ${pills ? `<div class="db-pills" role="group" aria-label="Le carte di oggi">${pills}</div>` : ''}
-    <div class="db-sum" aria-hidden="true">${esc(what)}</div>${next ? `<div class="db-sum">Poi ${esc(next.title)} alle ${esc(next.start)}</div>` : ''}
+    <div class="db-sum" aria-hidden="true">${esc(tasksDone(v))}</div>${next ? `<div class="db-sum">Poi ${esc(next.title)} alle ${esc(next.start)}</div>` : ''}
   </div></div>`;
 }
 
