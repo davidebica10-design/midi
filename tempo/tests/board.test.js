@@ -132,3 +132,12 @@ test('clampPan: la lavagna non si perde fuori dallo schermo', () => {
   assert.equal(view.h / 2 + far.y + bounds.y1, 120);
   assert.deepEqual(clampPan({ x: 10, y: -20, s: 1 }, bounds, view), { x: 10, y: -20, s: 1 });
 });
+
+test('layoutBoard: se il suo posto viene occupato, la carta si scosta verso l\'esterno invece di saltare altrove', () => {
+  const prev = { a: { x: -100, y: -400, w: 200, h: 120 } }; // sopra il box
+  // b, spostata a mano, finisce proprio sul posto di a
+  const { rects } = layoutBoard([{ key: 'b', w: 200, h: 120 }, { key: 'a', w: 200, h: 120 }], { prev, pinned: { b: { x: -100, y: -380 } } });
+  const a = rects.a, b = rects.b;
+  assert.ok(!(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h), 'non si sovrappongono');
+  assert.ok(a.y < prev.a.y && Math.abs(a.x - prev.a.x) < 20, `a resta sopra, solo un po' più in là (${JSON.stringify(a)})`);
+});

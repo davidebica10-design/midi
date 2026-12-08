@@ -1670,3 +1670,53 @@ body.kb .ed-actions { padding-bottom: 8px; }
 #app.board-mode .fab-add svg { opacity: 0.7; }
 #app.board-mode .fab-add span { overflow: hidden; text-overflow: ellipsis; }
 @media (prefers-reduced-transparency: reduce) { #app.board-mode .tb-tab, #app.board-mode .fab-add, .crumbs { background: var(--nv-card); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+
+/* ---------------------------------------------------------------- dentro le carte, come un sistema che lavora per te
+   testata (tessera, titolo, quando, spunta) · la riga che spiega · gli allegati · il pulsante solo sulla prossima cosa */
+.board .bc.rich { height: auto; justify-content: flex-start; padding: 14px 12px 12px; gap: 12px; }
+.board .bc.rich .bc-head { padding: 0 2px; }
+.board .bc .bc-panel { flex: none; height: 132px; padding: 0; }
+.bc-desc { margin: 0; padding: 0 4px; font-size: 14px; line-height: 19px; color: color-mix(in srgb, var(--nv-ink) 72%, transparent); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.bc-att { display: flex; gap: 8px; min-width: 0; }
+.bc-chip { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 8px; border-radius: 22px; background: var(--nv-chip); }
+.bc-chip > span { display: flex; flex-direction: column; min-width: 0; }
+.bc-chip b { font-size: 13px; line-height: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bc-chip small { font-size: 12px; line-height: 15px; color: var(--nv-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bc-dot, .bc-av { flex: none; width: 26px; height: 26px; border-radius: 9px; display: grid; place-items: center; }
+.bc-dot.list { background: var(--nv-card); color: var(--nv-ink); } .bc-dot.list svg { width: 13px; height: 13px; }
+
+.bc-av { border-radius: 13px; background: #E6FF2B; color: #151515; font-size: 12px; font-style: normal; font-weight: 700; }
+.bc-act { all: unset; box-sizing: border-box; height: 48px; width: 100%; border-radius: 24px; display: flex; align-items: center; justify-content: center; background: var(--nv-go); color: var(--nv-go-ink); font-size: 15px; font-weight: 600; cursor: pointer; }
+.bc-act:active { transform: scale(0.97); } .bc-act:focus-visible { outline: 2px solid var(--nv-ink); outline-offset: 3px; }
+.bc-bar { height: 6px; margin: 0 4px; border-radius: 3px; background: var(--nv-chip); overflow: hidden; }
+.bc-bar i { display: block; height: 100%; border-radius: 3px; background: var(--bc); }
+.board .bc.live .bc-meta { color: color-mix(in srgb, var(--bc) 60%, var(--nv-ink)); font-weight: 500; }
+.board .bc.live { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bc) 70%, transparent); }
+
+/* il box del giorno nello stesso materiale delle carte: carta chiara (grafite di sera), data grande, pillole, e sotto a che punto sei */
+#app.board-mode .day-box:not(.live) { background: var(--nv-card); box-shadow: none; }
+#app.board-mode .day-box:not(.live) .db-date { color: var(--nv-ink); }
+#app.board-mode .day-box .db-pill { border-color: color-mix(in srgb, var(--nv-ink) 10%, transparent); }
+#app.board-mode .day-box:not(.live) .db-pill.done { background: color-mix(in srgb, var(--pc) 30%, var(--nv-card)); }
+.db-sum { font-size: 13px; line-height: 16px; color: var(--nv-sub); text-align: center; max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: -4px; }
+.day-box.live .db-sum { display: none; }
+#app.board-mode .db-date:focus-visible, #app.board-mode .db-pill:focus-visible { outline-color: var(--nv-ink); }
+.day-box.live .db-pct b { font-family: "Unbounded", "Arial Black", system-ui, sans-serif; font-weight: 800; letter-spacing: -0.03em; }
+.db-gauge .g-on { stroke: var(--lc, #C42626); }
+.db-gauge .g-tr { stroke: rgba(247, 248, 252, 0.28); }
+
+/* niente doppioni: il calendario sta in basso a destra */
+#app.board-mode:not(.mode-overview) #to-overview { visibility: hidden; }
+.fab-wave { display: grid; place-items: center; width: 34px; height: 44px; margin-left: -8px; font-style: normal; }
+
+/* «Adesso» sulla lavagna: una carta di avanzamento, come le altre (etichetta in alto, titolo, barra, un pulsante) */
+.board .bw > .pc.now-anchor { padding: 0; position: relative; }
+.board .now-anchor .pc-progress, .board .now-anchor .adv-go { margin-top: 0; }
+.board .now-anchor .pc-body { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px 16px; }
+.board .now-anchor .pc-quote { font-size: 17px; line-height: 22px; font-weight: 600; letter-spacing: -0.2px; }
+.board .now-anchor .pc-desc { font-size: 14px; line-height: 19px; color: var(--nv-sub); }
+.board .now-anchor .pc-label { position: absolute; top: 16px; right: 20px; font-size: 12px; font-weight: 600; letter-spacing: 0.3px; color: var(--nv-sub); }
+.board .now-anchor .pc-quote { padding-right: 56px; }
+.board .now-anchor .pc-progress { height: 6px; border-radius: 3px; background: var(--nv-chip); }
+.board .now-anchor .pc-progress i { border-radius: 3px; background: var(--nv-ink); }
+.board .now-anchor .adv-go { height: 48px; border-radius: 24px; background: var(--nv-go); color: var(--nv-go-ink); box-shadow: none; justify-content: center; }

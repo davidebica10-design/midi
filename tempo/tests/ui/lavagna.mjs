@@ -212,6 +212,37 @@ for (const scheme of ['dark', 'light']) {
   await ctx.close();
 }
 
+// dentro le carte: il pulsante solo sulla prossima, «Inizia» la fa partire; dal focus «Segna come fatta» la conclude; il box dice a che punto sei
+{
+  const { ctx, page, errs } = await apri('light');
+  const info = await page.evaluate(() => ({ acts: [...document.querySelectorAll('#board .bc-act')].map((b) => b.closest('.bc').querySelector('.bc-title').textContent + ':' + b.dataset.cact), sum: [...document.querySelectorAll('.db-sum')].map((e) => e.textContent), chips: document.querySelectorAll('#board .bc-chip').length, desc: [...document.querySelectorAll('#board .bc-desc')].map((e) => e.textContent) }));
+  check(info.acts.length === 1 && /Call con Luana:start/.test(info.acts[0]), `carte: un solo pulsante, sulla prossima cosa (${info.acts.join(', ')})`);
+  check(info.sum[0] === '2 di 10 fatte' && /Poi Call con Luana alle 09:00/.test(info.sum[1] || ''), `box: doveva dire a che punto sei e cosa viene dopo (${info.sum.join(' | ')})`);
+  check(info.chips >= 1 && info.desc.includes('Lista già pronta'), `carte: allegati e note attesi (${info.chips} allegati, ${info.desc.join(' | ')})`);
+  await page.click('#board .bc-act'); await quieta(page);
+  const st = await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('tempo.v1')); return { focus: s.focus?.itemId, status: s.items.find((x) => x.title === 'Call con Luana')?.status }; });
+  check(st.focus && !(await page.isVisible('#bfx')), `carte: «Inizia» doveva far partire il timer senza aprire il focus (${JSON.stringify(st)})`);
+  // dal focus si conclude un'attività
+  const t = await page.$('#board .bc:not(.done)[data-item^="t"] .bc-title');
+  const title = await t.textContent();
+  await t.click(); await quieta(page);
+  await page.click('.bfx-go'); await quieta(page);
+  const done = await page.evaluate((title) => JSON.parse(localStorage.getItem('tempo.v1')).items.find((x) => x.title === title)?.status, title);
+  check(done === 'done' && await page.isHidden('#bfx'), `focus: «Segna come fatta» doveva concludere «${title}» (${done})`);
+  check(await page.isVisible('#toast') || await page.evaluate(() => !!document.querySelector('.toast, #toast:not([hidden])')), 'focus: dopo l\'azione doveva comparire il messaggio con Annulla');
+  check(errs.length === 0, `carte: errori in console: ${errs.join(' | ')}`);
+  await ctx.close();
+}
+// in corso: la carta dell'attività ha la barra di avanzamento
+{
+  const { ctx, page, errs } = await apri('light', { time: [9, 20] });
+  const live = await page.evaluate(() => { const c = document.querySelector('#board .bc.live'); return c ? { t: c.querySelector('.bc-title').textContent, bar: c.querySelector('.bc-bar')?.getAttribute('aria-valuenow'), meta: c.querySelector('.bc-meta').textContent } : null; });
+  check(!live || (Number(live.bar) > 0 && /In corso/.test(live.meta)), `in corso: la carta doveva avere la barra (${JSON.stringify(live)})`);
+  if (shotsDir) await page.screenshot({ path: path.join(shotsDir, 'carta-in-corso.png') });
+  check(errs.length === 0, `in corso: errori in console: ${errs.join(' | ')}`);
+  await ctx.close();
+}
+
 // spenta nelle Impostazioni si torna alle colonne
 {
   const { ctx, page, errs } = await apri('dark');
