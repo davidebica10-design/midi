@@ -31,7 +31,8 @@ const at = (h, m = 0) => Date.UTC(2026, 10, 11, h - 1, m);
 const base = { priority: 2, energy: 2, durationEstimated: false, dependsOn: [], notes: '', project: null, goalId: null, theme: null, spent: 0, deadline: null, earliest: null, window: null, startedAt: null, doneAt: null, actual: null, createdAt: at(7), updatedAt: at(7) };
 const task = (id, title, duration, o = {}) => ({ ...base, id, title, kind: 'task', date: null, start: null, duration, status: 'todo', ...o });
 const ev = (id, title, h, m, duration, o = {}) => ({ ...base, id, title, kind: 'event', date: DAY, start: h * 60 + m, duration, status: 'todo', ...o });
-const stato = (items, extra = {}, time = [10, 0]) => ({ schema: 5, onboarded: true, items, focus: null, stats: { createdAt: at(0) - 864e5 * 20, lastOpenAt: at(...time) - 6e4, backupShownOn: DAY, exportedEdits: 0, edits: 0 }, ...extra });
+const stato = (items, extra = {}, time = [10, 0]) => ({ schema: 5, onboarded: true, items, focus: null, prefs: { ui: { board: false } }, // le colonne; la lavagna ha lavagna.mjs
+   stats: { createdAt: at(0) - 864e5 * 20, lastOpenAt: at(...time) - 6e4, backupShownOn: DAY, exportedEdits: 0, edits: 0 }, ...extra });
 const GIORNO = () => [task('t1', 'Chiamare il fornitore', 30), task('t2', 'Scrivere la relazione', 45), task('t3', 'Fare la spesa', 30), ev('e1', 'Riunione di team', 15, 0, 60)];
 const AI = { openPreset: 'custom', openBaseUrl: 'https://ai.example.test/v1', openModel: 'm1', openKey: 'chiave-finta-0000' };
 const FRASE = 'Organizzami la settimana in modo che io respiri';

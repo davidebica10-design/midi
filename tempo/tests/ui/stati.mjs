@@ -76,7 +76,8 @@ async function apri(nome, scheme, { reduced = false, width = 390, onboarded = tr
   const fuori = []; page.fuori = fuori;
   await page.route((u) => new URL(u).hostname !== '127.0.0.1', (r) => { const u = r.request().url(); if (/^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(u)) return r.fulfill({ status: 200, contentType: 'text/css', body: '' }); fuori.push(u); r.abort(); });
   const items = s.items();
-  const st = { schema: 5, onboarded, items, focus: s.focus || null, stats: { createdAt: at(0) - 864e5 * 20, lastOpenAt: at(...s.time) - 6e4, backupShownOn: DAY, exportedEdits: 0, edits: 0 } };
+  const st = { schema: 5, onboarded, items, focus: s.focus || null, prefs: { ui: { board: false } }, // qui si provano le colonne; la lavagna ha lavagna.mjs
+     stats: { createdAt: at(0) - 864e5 * 20, lastOpenAt: at(...s.time) - 6e4, backupShownOn: DAY, exportedEdits: 0, edits: 0 } };
   await page.clock.install({ time: at(...s.time) });
   await page.addInitScript((x) => { try { localStorage.setItem('tempo.v1', JSON.stringify(x)); } catch {} }, st);
   await page.goto(url);
