@@ -34,17 +34,18 @@ export function boardColor(c) {
 }
 
 /**
- * Misura di una carta (Figma 36-928): larghe 180, chiare. Le attività lunghe (da 40 minuti) o con foto
- * hanno in alto il riquadro colorato (190 di altezza), le brevi sono compatte (113). Un titolo lungo
- * aggiunge una riga; due ore e oltre, o importante, un po' più larga e un riquadro più alto.
+ * Misura di una carta: larghe 232, come le carte che galleggiano sulla scrivania. Le attività lunghe
+ * (da 40 minuti) o con foto hanno sotto la testata il riquadro colorato con l'ora grande (220 di altezza);
+ * le brevi sono solo la testata (108). Un titolo lungo aggiunge una riga; due ore e oltre, o importante,
+ * un po' più grande.
  */
 export function cardSize(c) {
   const min = Math.max(5, Number(c?.minutes) || (c?.start && c?.end ? toMin(c.end) - toMin(c.start) : 30));
   const big = min >= 120 || !!c?.important;
-  const panel = !!c?.image || min >= 40;
-  const twoLines = String(c?.title || '').length > (big ? 19 : 17);
-  const w = big ? 200 : 180;
-  const h = (panel ? (big ? 210 : 190) : 113) + (twoLines ? 20 : 0);
+  const panel = !c?.done && (!!c?.image || min >= 40); // fatta: diventa una conferma sottile, come una notifica
+  const twoLines = String(c?.title || '').length > (big ? 18 : 16);
+  const w = big ? 248 : 232;
+  const h = (panel ? (big ? 236 : 216) : 104) + (twoLines ? 20 : 0);
   return { w, h, panel };
 }
 

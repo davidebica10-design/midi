@@ -49,7 +49,7 @@ test('dayBox: una pillola per attività e impegno, nell\'ordine, con le fatte', 
 test('cardSize: dentro i limiti anche con titoli lunghissimi', () => {
   for (const t of ['', 'x', 'a'.repeat(300)]) {
     const s = cardSize({ id: t, title: t });
-    assert.ok(s.w >= 132 && s.w <= 250 && s.h >= 108 && s.h <= 260, JSON.stringify(s));
+    assert.ok(s.w >= 132 && s.w <= 250 && s.h >= 100 && s.h <= 260, JSON.stringify(s));
   }
 });
 

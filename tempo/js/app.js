@@ -13,6 +13,7 @@ import { validatePlan } from './templates.js';
 import { learnedObservations, learnedList, forgetLearned, updateDurations, dropRestDay } from './learn.js';
 import * as vm from './viewmodel.js';
 import { boardColor, cardSize, layoutBoard, dayBox, clampPan, gaugeSegments, decksOf, initials } from './board.js';
+import { watchSquircles } from './squircle.js';
 import { plural, windowLabel, durLabel } from './format.js';
 import { runTurn, localParse, MODELS, claudeGoalPlan, withTimeout, askSystem, claudeAsk } from './ai.js';
 import { runOpenTurn, openGoalPlan, openAsk, preloadLocal, listModels, testOnline, presetOf, DEFAULT_PRESET, LOCAL_MODELS, ONLINE_PRESETS, webgpuAvailable, localModelLoaded, onlineComplete, heavyComplete } from './ai-open.js';
@@ -912,30 +913,32 @@ function renderDayView(animate, opts = {}) {
 // Il giorno come una lavagna a puntini: il box del giorno al centro (data + una pillola per carta),
 // le carte intorno, la più vicina è la prima. Si sposta con un dito, si ingrandisce con due.
 const boardMode = () => state.prefs.ui?.board !== false;
-const BOARD_S = { min: 0.5, max: 1.6 };
+const BOARD_S = { min: 0.4, max: 1.6 };
+// gli elementi con gli angoli continui (raggio da data-sq, altrimenti 48)
+const SQ_SEL = '.bc, .bc-tile, .bc-panel, .day-box, .deck > i, .dk-note, .bw > .pc, #bfx-card, .bfx-date';
+let boardCardMap = new Map();
 let bp = { x: 0, y: -24, s: 1 }, boardRects = {}, boardBox = null, boardBounds = null, boardFor = '', boardKeys = new Set(), boardPills = new Set(), lastBoardHtml = '';
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// Figma 36-928: carte chiare; le lunghe hanno in alto il riquadro colorato (o la foto) con ora e spunta sopra,
-// le brevi hanno ora e spunta in riga; sotto il titolo e il progetto con il suo quadratino di colore.
+// Le carte della lavagna (come una scrivania di carte che galleggiano): carta chiara, in alto la tessera
+// nel colore del progetto, il titolo e quando; la spunta a destra. Le lunghe hanno sotto il riquadro colorato
+// (o la foto) con l'ora grande. Tutti gli angoli sono continui: raggio 48, smussatura 100% (squircle.js).
 function boardCardHtml(c, i, gone, panel) {
   const { hex, ink } = boardColor(c);
   const isTask = c.type === 'task', isEvent = c.type === 'event', done = !!c.done;
   const waiting = inviteWaiting(c.itemId || c.id);
   const ck = isEvent && c.checklist?.length ? `${c.checklist.filter((x) => x.done).length} di ${c.checklist.length} nella lista` : '';
-  const sub = done ? `Fatto alle ${c.doneAt}` : waiting ? 'in attesa di risposta' : ck || (isEvent ? `fino alle ${c.end}` : durLabel(c.minutes));
-  const meta = c.project ? `${c.project.name} · ${sub}` : sub;
-  const cat = safeColor(c.project?.color) || hex;
+  const span = isEvent ? `${c.start}–${c.end}` : `${c.start} · ${durLabel(c.minutes)}`;
+  const sub = done ? `Fatto alle ${c.doneAt}` : waiting ? 'In attesa di risposta' : panel ? (c.project?.name || (isEvent ? 'Impegno' : 'Attività')) : span;
   const kind = isEvent ? (c.recurring ? 'Impegno ricorrente' : 'Impegno fisso') : 'Attività';
   const when = done ? `fatta alle ${c.doneAt}` : isEvent ? `dalle ${c.start} alle ${c.end}` : `alle ${c.start}, ${durLabel(c.minutes)}`;
   const name = `${kind}: ${c.title}, ${when}${waiting ? ', in attesa di risposta' : ''}${c.project ? ', ' + c.project.name : ''}`;
-  const cls = ['bc', 'ink-' + ink, panel ? 'has-panel' : 'compact', done ? 'done' : '', gone && !done ? 'gone' : '', changedIds.has(c.itemId) ? 'flash' : ''].filter(Boolean).join(' ');
+  const cls = ['bc', 'ink-' + ink, panel ? 'has-panel' : 'compact', done ? 'done' : '', gone && !done ? 'gone' : '', waiting ? 'waiting' : '', changedIds.has(c.itemId) ? 'flash' : ''].filter(Boolean).join(' ');
   const check = isTask ? `<button type="button" class="bc-check" data-check="${esc(c.id)}" aria-label="${done ? 'Riapri' : 'Segna come fatta'}: ${esc(c.title)}" aria-pressed="${done}"><i>${ICON_CHECK}</i></button>` : '';
-  const top = `<div class="bc-top"><span class="bc-time">${esc(c.start || '')}</span>${check}</div>`;
-  return `<div class="${cls}" role="button" tabindex="0" data-item="${esc(c.id)}" style="--bc:${hex};--i:${i}" aria-label="${esc(name)}">
-    ${panel ? `<div class="bc-panel">${c.image ? imgTag(c.image) : ''}${top}</div>` : top}
-    <div class="bc-txt"><b class="bc-title">${c.important ? '<i class="imp" title="Importante"></i>' : ''}${esc(c.title)}</b><span class="bc-meta">${c.project ? `<i class="bc-cat" style="background:${cat}" aria-hidden="true"></i>` : ''}<span>${esc(meta)}</span></span></div>
-  </div>`;
+  const tile = `<span class="bc-tile" data-sq="15" aria-hidden="true">${esc(initials(c.project?.name || c.title))}</span>`;
+  const head = `<div class="bc-head">${tile}<span class="bc-txt"><b class="bc-title">${c.important ? '<i class="imp" title="Importante"></i>' : ''}${esc(c.title)}</b><span class="bc-meta"><span>${esc(sub)}</span></span></span>${check}</div>`;
+  const big = panel ? `<div class="bc-panel" data-sq="36">${c.image ? imgTag(c.image) : ''}<span class="bc-big">${esc(done ? c.doneAt || '' : c.start || '')}</span><span class="bc-until">${esc(done ? 'fatta' : waiting ? 'proposta mandata' : ck || (isEvent ? `fino alle ${c.end}` : durLabel(c.minutes)))}</span></div>` : '';
+  return `<div class="${cls}" role="button" tabindex="0" data-item="${esc(c.id)}" style="--bc:${hex};--i:${i}" aria-label="${esc(name)}">${head}${big}</div>`;
 }
 
 // Le carte che sposti a mano restano dove le metti, giorno per giorno. È solo aspetto della pagina:
@@ -966,9 +969,9 @@ function deckHtml(d, i) {
   const check = next.type === 'task' ? `<button type="button" class="bc-check" data-check="${esc(next.id)}" aria-label="Segna come fatta: ${esc(next.title)}" aria-pressed="false"><i>${ICON_CHECK}</i></button>` : '';
   const label = `${d.project.name}: ${d.cards.length} carte, la prossima è ${next.title} alle ${next.start}. Apri il mazzo`;
   return `<div class="deck" role="button" tabindex="0" data-deck="${esc(d.id)}" style="--dc:${col};--i:${i}" aria-label="${esc(label)}">
-    <i class="dk-t1" aria-hidden="true"></i><i class="dk-t2" aria-hidden="true"></i>
+    <i class="dk-t1" data-sq="44" aria-hidden="true"></i><i class="dk-t2" data-sq="44" aria-hidden="true"></i>
     <div class="dk-top"><span class="bc-time">${esc(next.start || '')}</span>${check}</div>
-    <div class="dk-note"><span class="dk-av" aria-hidden="true">${esc(initials(d.project.name))}</span><span class="dk-tx"><small>${esc(d.project.name)} · ${d.cards.length}</small><b>${esc(next.title)}</b></span></div>
+    <div class="dk-note" data-sq="30"><span class="dk-av" aria-hidden="true">${esc(initials(d.project.name))}</span><span class="dk-tx"><small>${esc(d.project.name)} · ${d.cards.length}</small><b>${esc(next.title)}</b></span></div>
   </div>`;
 }
 
@@ -982,10 +985,10 @@ function dayBoxHtml(b, v, fresh, enter, live) {
       <svg class="db-gauge" viewBox="0 0 200 140" aria-hidden="true">${gaugeSegments(pct).map((g) => `<path class="g-tr" d="${g.d}"/>${g.dFill ? `<path class="g-on" d="${g.dFill}"/>` : ''}`).join('')}</svg>
       <div class="db-pct" aria-hidden="true"><b>${pct}%</b><small>carte di oggi</small><small class="db-now">${esc(live.title)} · fino alle ${esc(live.until)}</small></div>
     </div>` : '';
-  return `<div class="day-box${b.pills.length > 8 ? ' many' : ''}${enter ? ' in' : ''}${live ? ' live' : ''}" data-k="box"${live ? ` style="--lc:${live.color}" data-step="${live.key === livePlayed ? liveStep : -1}"` : ''}>
+  return `<div class="dbx" data-k="boxw"><div class="day-box${b.pills.length > 8 ? ' many' : ''}${enter ? ' in' : ''}${live ? ' live' : ''}" data-k="box"${live ? ` style="--lc:${live.color}" data-step="${live.key === livePlayed ? liveStep : -1}"` : ''}>
     ${gauge}<button type="button" class="db-date" data-box="1" aria-label="${esc(`${b.n} ${b.month}, ${what}. Apri il calendario`)}"><b class="db-n">${b.n}</b><span class="db-m">${esc(b.month)}</span></button>
     ${pills ? `<div class="db-pills" role="group" aria-label="Le carte di oggi">${pills}</div>` : ''}
-  </div>`;
+  </div></div>`;
 }
 
 /** L'attività in corso per il box (solo oggi, non le pause): chiave, colore, titolo, fino a quando. */
@@ -1048,6 +1051,8 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
   entries.push(...later);
   if (!entries.length && v.emptyText) entries.push({ key: 'empty', w: 230, html: `<div class="pc note-card"><div class="pc-body"><div class="pc-desc">${esc(v.emptyText)}</div></div></div>` });
 
+  boardCardMap = new Map(onBoard.map((c) => [String(c.id), c]));
+  const cd = $('#crumb-day'); if (cd) cd.textContent = dateOf(v.day).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
   const live = liveOf(v);
   const box = dayBox(v.day, onBoard);
   if (live && !box.pills.some((p) => p.key === live.key)) { // al suo posto nell'ordine della giornata
@@ -1080,8 +1085,8 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
   const prev = {};
   for (const it of items) { const p = boardRects[it.key]; if (p && p.gone === it.gone) prev[it.key] = p; }
   const area = visibleArea(board);
-  const { rects, box: br, bounds } = layoutBoard(items, { box: bsz, gap: 24, /* carte sparse, come nel disegno */ prev, pinned: pinsFor(v.day), prevBox: boardBox, aspect: Math.min(2, Math.max(0.45, area.w / Math.max(1, area.h))) });
-  boxEl.style.left = `${br.x + br.w / 2}px`; boxEl.style.top = `${br.y + br.h / 2}px`; // il box si posiziona dal centro: cresce e cala restando lì
+  const { rects, box: br, bounds } = layoutBoard(items, { box: bsz, gap: 32, /* carte che galleggiano, con aria intorno */ prev, pinned: pinsFor(v.day), prevBox: boardBox, aspect: Math.min(2, Math.max(0.45, area.w / Math.max(1, area.h))) });
+  boxEl.parentElement.style.left = `${br.x + br.w / 2}px`; boxEl.parentElement.style.top = `${br.y + br.h / 2}px`; // il box si posiziona dal centro: cresce e cala restando lì
   boardBox = { w: bsz.w, h: bsz.h };
   const moved = [];
   for (const it of items) {
@@ -1133,13 +1138,108 @@ function applyPan(smooth = false) {
   board.style.backgroundSize = `${g}px ${g}px`;
   board.style.backgroundPosition = `${(view.w / 2 + bp.x) % g}px ${(view.h / 2 + bp.y) % g}px`;
   $('#board-home').hidden = Math.hypot(bp.x, bp.y - homeY()) < 160 && Math.abs(bp.s - 1) < 0.05;
+  // da lontano la lavagna diventa una mappa: compaiono le briciole per tornare al giorno o al calendario
+  const far = bp.s < 0.8;
+  $('#app').classList.toggle('board-far', far);
+  $('#crumbs').hidden = !far;
+}
+
+// ---- il focus: tocchi una carta, lei viene avanti più grande e tutto il resto si sfoca.
+// Dentro: quando, il progetto, con chi (se l'hai proposta a qualcuno), la lista e le note; in fondo le azioni,
+// tutte quelle di sempre (quickOp, startFocusFor, il foglio): il focus è solo un modo di guardare.
+const INV_SAY = { attesa: 'in attesa di risposta', si: 'ha detto sì', no: 'non può', altro: 'propone un altro orario', spostata: 'spostata' };
+let bfxFrom = null, bfxId = null;
+function boardFocusHtml(c) {
+  const it = state.items.find((x) => x.id === (c.itemId || c.id));
+  const { hex, ink } = boardColor(c);
+  const isTask = c.type === 'task', isEvent = c.type === 'event', done = !!c.done;
+  const [, mm, dd] = String(boardFor || today()).split('-').map(Number);
+  const mon = ['GEN', 'FEB', 'MAR', 'APR', 'MAG', 'GIU', 'LUG', 'AGO', 'SET', 'OTT', 'NOV', 'DIC'][(mm || 1) - 1];
+  const when = done ? `Fatta alle ${c.doneAt}` : isEvent ? `${c.start} – ${c.end}` : `${c.start} · ${durLabel(c.minutes)}`;
+  const rows = [];
+  if (c.project) rows.push(`<li><i class="bfx-dot" style="background:${safeColor(c.project.color) || hex}" aria-hidden="true"></i><span>${esc(c.project.name)}</span><small>Progetto</small></li>`);
+  rows.push(`<li><i class="bfx-dot bfx-ring" aria-hidden="true"></i><span>${isEvent ? (c.recurring ? 'Impegno ricorrente' : 'Impegno fisso') : 'Attività'}</span><small>${esc(isEvent ? `fino alle ${c.end}` : durLabel(c.minutes))}</small></li>`);
+  for (const r of invites().filter((x) => x.itemId && x.itemId === it?.id).slice(0, 3)) {
+    const who = r.role === 'inviata' ? (r.to || 'Proposta mandata') : (r.from || 'Da un contatto');
+    rows.push(`<li><span class="bfx-av" aria-hidden="true">${esc(initials(who))}</span><span>${esc(who)}</span><small>${esc(r.role === 'inviata' ? INV_SAY[r.status] || '' : 'te l\'ha proposta')}</small></li>`);
+  }
+  const list = (c.checklist || []).slice(0, 6).map((x) => `<li class="${x.done ? 'on' : ''}"><i aria-hidden="true">${x.done ? ICON_CHECK : ''}</i><span>${esc(x.text || x.title || '')}</span></li>`).join('');
+  const notes = String(it?.notes || '').trim();
+  const primary = isTask ? (done ? ['reopen', 'Riapri'] : ['complete', 'Segna come fatta']) : ['start', 'Inizia adesso'];
+  const extra = [['edit', 'Modifica']];
+  if (isTask && !done) extra.push(['start', 'Inizia']);
+  if (!done) extra.push(['tomorrow', 'Domani']);
+  return `<div class="bfx-head">
+      <span class="bfx-date ink-${ink}" data-sq="16" style="--bc:${hex}" aria-hidden="true"><small>${mon}</small><b>${dd || ''}</b></span>
+      <span class="bfx-tt"><b id="bfx-title">${esc(c.title)}</b><span>${esc(when)}</span></span>
+      <button type="button" class="bfx-x" data-bfx="close" aria-label="Chiudi"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <ul class="bfx-rows">${rows.join('')}</ul>
+    ${list ? `<ul class="bfx-list" aria-label="La lista">${list}</ul>` : ''}
+    ${notes ? `<p class="bfx-notes">${esc(notes)}</p>` : ''}
+    <div class="bfx-more">${extra.filter(([k]) => k !== primary[0]).map(([k, l]) => `<button type="button" class="bfx-chip" data-bfx="${k}">${l}</button>`).join('')}</div>
+    <button type="button" class="bfx-go" data-bfx="${primary[0]}">${primary[1]}</button>`;
+}
+function openBoardFocus(id, fromEl) {
+  const c = boardCardMap.get(String(id));
+  if (!c) { openSheet(id); return; }
+  bfxId = String(id);
+  bfxFrom = fromEl || null;
+  const wrap = $('#bfx'), card = $('#bfx-card');
+  card.innerHTML = boardFocusHtml(c);
+  wrap.hidden = false;
+  $('#app').classList.add('bfx-open');
+  fromEl?.closest('.bw')?.classList.add('bfx-src');
+  // la carta parte da dove era sulla lavagna e arriva al centro (FLIP)
+  if (fromEl && !reduceMotion()) {
+    const a = fromEl.getBoundingClientRect(), b = card.getBoundingClientRect();
+    const sx = a.width / b.width, sy = a.height / b.height;
+    card.animate([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${sx}, ${sy})`, opacity: 0.6 }, { transform: 'none', opacity: 1 }], { duration: 520, easing: 'cubic-bezier(.2, .9, .25, 1.05)', transformOrigin: '0 0' });
+  }
+  requestAnimationFrame(() => wrap.classList.add('on'));
+  setTimeout(() => card.querySelector('.bfx-go')?.focus({ preventScroll: true }), 60);
+}
+function closeBoardFocus(restore = true) {
+  const wrap = $('#bfx');
+  if (!wrap || wrap.hidden) return false;
+  wrap.classList.remove('on');
+  $('#app').classList.remove('bfx-open');
+  document.querySelectorAll('.bfx-src').forEach((e) => e.classList.remove('bfx-src'));
+  const from = bfxFrom; bfxFrom = null; bfxId = null;
+  setTimeout(() => { if (!wrap.classList.contains('on')) wrap.hidden = true; }, reduceMotion() ? 0 : 260);
+  if (restore && from?.isConnected) from.focus({ preventScroll: true });
+  return true;
+}
+function bindBoardFocus() {
+  const wrap = $('#bfx');
+  wrap.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-bfx]');
+    if (!b && e.target.closest('#bfx-card')) return;
+    const id = bfxId, act = b?.dataset.bfx || 'close';
+    const it = id && state.items.find((x) => x.id === id);
+    if (act === 'close' || !it) { closeBoardFocus(); return; }
+    closeBoardFocus(act === 'edit');
+    if (act === 'edit') openSheet(id);
+    else if (act === 'start') startFocusFor(id);
+    else if (act === 'tomorrow') quickOp('move', id, { date: addDays(selDay, 1) });
+    else quickOp(act, id); // complete | reopen
+  });
+  // dentro il focus il tab gira tra i suoi pulsanti
+  wrap.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    const f = [...$('#bfx-card').querySelectorAll('button')];
+    if (!f.length) return;
+    const i = f.indexOf(document.activeElement);
+    if (e.shiftKey && i <= 0) { e.preventDefault(); f.at(-1).focus(); } else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+  });
 }
 
 /** Porta una voce della lavagna al centro dello schermo. */
 function panTo(el) {
   if (!el) return;
-  const box = el.classList.contains('day-box'); // il box è posizionato dal suo centro
-  const x = parseFloat(el.style.left) + (box ? 0 : el.offsetWidth / 2), y = parseFloat(el.style.top) + (box ? 0 : el.offsetHeight / 2);
+  const box = el.classList.contains('day-box'); // il box è posizionato dal suo centro (dal suo contenitore)
+  const at = box ? el.parentElement : el;
+  const x = parseFloat(at.style.left) + (box ? 0 : el.offsetWidth / 2), y = parseFloat(at.style.top) + (box ? 0 : el.offsetHeight / 2);
   bp = { ...bp, x: -x * bp.s, y: -y * bp.s + homeY() };
   applyPan(true);
 }
@@ -1287,6 +1387,14 @@ function bindBoard() {
   $('#tab-cal').addEventListener('click', () => openOverview());
   $('#tab-today').addEventListener('click', () => { bp = { x: 0, y: homeY(), s: 1 }; applyPan(true); });
   $('#fab-add').addEventListener('click', () => openBar());
+  // le briciole in alto quando guardi la lavagna da lontano: Tutto (il calendario) › il giorno (torna vicino)
+  $('#crumbs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-crumb]');
+    if (!b) return;
+    if (b.dataset.crumb === 'all') openOverview(); else { bp = { x: 0, y: homeY(), s: 1 }; applyPan(true); }
+  });
+  bindBoardFocus();
+  watchSquircles($('#app'), SQ_SEL);
   $('#board-home').addEventListener('click', () => { bp = { x: 0, y: homeY(), s: 1 }; applyPan(true); });
   addEventListener('resize', () => { if (on()) applyPan(); });
 }
@@ -3311,11 +3419,17 @@ function bind() {
     if (br) { e.stopPropagation(); briefAction(br.dataset.brief, br.dataset.arg, br.closest('[data-bid]')?.dataset.bid); return; }
     if (e.target.closest('[data-rest]')) { openRestSheet(); return; }
     const c = e.target.closest('[data-item]');
-    if (c && !/^rest:/.test(c.dataset.item)) { sheetFrom = c.getBoundingClientRect(); openSheet(c.dataset.item); }
+    if (c && !/^rest:/.test(c.dataset.item)) {
+      if (c.classList.contains('bc') && c.closest('#board')) { openBoardFocus(c.dataset.item, c); return; }
+      sheetFrom = c.getBoundingClientRect(); openSheet(c.dataset.item);
+    }
   });
   col.addEventListener('keydown', (e) => {
     if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.rest) { e.preventDefault(); openRestSheet(); return; }
-    if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.item && !/^rest:/.test(e.target.dataset.item)) { e.preventDefault(); openSheet(e.target.dataset.item); }
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.item && !/^rest:/.test(e.target.dataset.item)) {
+      e.preventDefault();
+      if (e.target.classList.contains('bc') && e.target.closest('#board')) openBoardFocus(e.target.dataset.item, e.target); else openSheet(e.target.dataset.item);
+    }
   });
 
   // Esc chiude quello che è aperto, dal più in alto
@@ -3325,6 +3439,7 @@ function bind() {
     if (summaryOpen) { closeSummary(); return; }
     if (recapOpen) { closeRecap(); return; }
     if (!$('#sheet').hidden) { closeSheet(); return; }
+    if (closeBoardFocus()) return;
     if (settingsOpen) { closeSettings(); return; }
     if (!$('#plus-menu').hidden) { closePlus(); return; }
     if (mode === 'overview') { openDay(selDay); return; }
