@@ -110,7 +110,11 @@
     <button type="button" class="tb-tab on" id="tab-today" aria-current="page"><svg viewBox="0 0 26 20" width="26" height="20" aria-hidden="true"><rect x="0" y="0" width="26" height="10" rx="2" fill="currentColor"/><rect x="2.6" y="11.7" width="20.6" height="7.8" rx="2" fill="currentColor"/></svg><span>Oggi</span></button>
     <button type="button" class="tb-tab" id="tab-cal"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="16" rx="3.5"/><path d="M8 2.8v3.4M16 2.8v3.4M3.5 9.5h17"/><path d="M8 13h.01M12 13h.01M16 13h.01M8 16.5h.01M12 16.5h.01" stroke-width="2.4"/></svg><span>Calendario</span></button>
   </nav>
-  <button type="button" class="fab-add" id="fab-add" aria-label="Aggiungi o chiedi a Tempo"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button type="button" class="fab-add" id="fab-add" aria-label="Chiedi a Tempo o aggiungi"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg><span>Chiedi a Tempo</span></button>
+  <!-- LAVAGNA da lontano: dove sei -->
+  <nav class="crumbs" id="crumbs" aria-label="Dove sei" hidden><button type="button" data-crumb="all">Calendario</button><i aria-hidden="true">›</i><button type="button" data-crumb="day" id="crumb-day" aria-current="page">Oggi</button></nav>
+  <!-- LAVAGNA: il focus su una carta (il resto si sfoca) -->
+  <div class="bfx" id="bfx" hidden><div class="bfx-veil" data-bfx="close"></div><div class="bfx-wrap"><div class="bfx-card" id="bfx-card" role="dialog" aria-modal="true" aria-labelledby="bfx-title"></div></div></div>
 
   <!-- BARRA PER PARLARE CON L'AI -->
   <form class="bar" id="composer" autocomplete="off">

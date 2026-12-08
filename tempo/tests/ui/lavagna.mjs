@@ -101,7 +101,7 @@ for (const scheme of ['dark', 'light']) {
   if (shotsDir) await page.screenshot({ path: path.join(shotsDir, `lavagna-${scheme}.png`) });
   check(m.n === '10' && m.m === 'Dicembre', `${s}: il box doveva dire 10 Dicembre (${m.n} ${m.m})`);
   check(m.cards === 8 && m.decks === 1 && m.pills === 10, `${s}: 8 carte, 1 mazzo (Moodboard, 2 carte) e 10 pillole attese (${m.cards} carte, ${m.decks} mazzi, ${m.pills} pillole)`);
-  check(await page.isVisible('#tabbar') && await page.isVisible('#fab-add') && (await page.evaluate(() => getComputedStyle(document.querySelector('#composer')).opacity)) === '0', `${s}: in basso dovevano esserci Oggi | Calendario e «+», non la barra di scrittura`);
+  check(await page.isVisible('#tab-today') && await page.isVisible('#tab-cal') && await page.isVisible('#fab-add') && (await page.evaluate(() => getComputedStyle(document.querySelector('#composer')).opacity)) === '0', `${s}: in basso dovevano esserci Oggi, «Chiedi a Tempo» e Calendario, non la barra di scrittura`);
   check(m.done === 2 && m.pillsDone === 2, `${s}: 2 fatte e 2 pillole fatte attese (${m.done}, ${m.pillsDone})`);
   check(m.overlap === 0, `${s}: ${m.overlap} sovrapposizioni tra carte e box`);
   const cx = m.box.x + m.box.w / 2, cy = m.box.y + m.box.h / 2;
@@ -133,20 +133,35 @@ for (const scheme of ['dark', 'light']) {
   check(fermi >= tot - 1, `${s}: concludere una carta doveva lasciare le altre al loro posto (${fermi} di ${tot} ferme)`);
   check(m3.done === 3 && m3.pillsDone === 3 && !m3.sheet, `${s}: la spunta doveva concludere senza aprire il foglio (${m3.done} fatte, ${m3.pillsDone} pillole, foglio ${m3.sheet})`);
 
-  // la pillola porta alla carta, il tocco sulla carta apre il foglio
+  // la pillola porta alla carta; il tocco sulla carta la porta in primo piano (il resto sfocato), «Modifica» apre il foglio
   await page.click('.db-pill >> nth=0'); await quieta(page);
   await page.click('.bc:not(.done) .bc-title >> nth=0'); await quieta(page);
-  check((await misure(page)).sheet, `${s}: il tocco su una carta doveva aprire il foglio`);
+  const fx = await page.evaluate(() => { const c = document.querySelector('#bfx-card'); const v = getComputedStyle(document.querySelector('.bfx-veil')); return { open: !document.querySelector('#bfx').hidden, blur: (v.backdropFilter || v.webkitBackdropFilter || '').includes('blur'), title: c.querySelector('#bfx-title')?.textContent, go: c.querySelector('.bfx-go')?.textContent, sq: c.style.clipPath.startsWith('path(') }; });
+  check(fx.open && fx.blur && fx.title && fx.go && fx.sq && !(await misure(page)).sheet, `${s}: il tocco su una carta doveva aprire il focus sfocato, con gli angoli continui (${JSON.stringify(fx)})`);
+  if (shotsDir) await page.screenshot({ path: path.join(shotsDir, `focus-${scheme}.png`) });
   await page.keyboard.press('Escape'); await quieta(page);
+  check(await page.isHidden('#bfx'), `${s}: Esc doveva chiudere il focus`);
+  await page.click('.bc:not(.done) .bc-title >> nth=0'); await quieta(page);
+  await page.click('.bfx-chip[data-bfx="edit"]'); await quieta(page);
+  check((await misure(page)).sheet && await page.isHidden('#bfx'), `${s}: «Modifica» nel focus doveva aprire il foglio`);
+  await page.keyboard.press('Escape'); await quieta(page);
+
+  // da lontano compaiono le briciole; il giorno riporta vicino
+  await page.evaluate(() => document.querySelector('#collage').dispatchEvent(new WheelEvent('wheel', { deltaY: 300, ctrlKey: true, clientX: 195, clientY: 422, bubbles: true, cancelable: true })));
+  await quieta(page);
+  check(await page.isVisible('#crumbs'), `${s}: da lontano dovevano comparire le briciole`);
+  if (shotsDir) await page.screenshot({ path: path.join(shotsDir, `lontano-${scheme}.png`) });
+  await page.click('#crumb-day'); await quieta(page);
+  check(await page.isHidden('#crumbs') && await page.isHidden('#board-home'), `${s}: il giorno nelle briciole doveva riportare vicino`);
 
   // il mazzo si apre con un tocco: le sue carte si spargono sulla lavagna
   await page.evaluate(() => document.querySelector('#board .deck').click()); await quieta(page);
   const aperto = await misure(page);
   check(aperto.decks === 0 && aperto.cards === 10 && aperto.overlap === 0, `${s}: aperto il mazzo dovevano esserci 10 carte senza sovrapposizioni (${aperto.cards} carte, ${aperto.decks} mazzi, ${aperto.overlap} sovrapposizioni)`);
 
-  // «+» apre la scrittura
+  // «Chiedi a Tempo» apre la scrittura
   await page.click('#fab-add'); await quieta(page);
-  check(await page.evaluate(() => document.querySelector('#app').classList.contains('bar-open') && document.activeElement?.id === 'input'), `${s}: «+» doveva aprire la barra di scrittura`);
+  check(await page.evaluate(() => document.querySelector('#app').classList.contains('bar-open') && document.activeElement?.id === 'input'), `${s}: «Chiedi a Tempo» doveva aprire la barra di scrittura`);
   await page.keyboard.press('Escape'); await page.evaluate(() => document.activeElement?.blur()); await quieta(page);
 
   // il box apre il calendario
@@ -157,13 +172,16 @@ for (const scheme of ['dark', 'light']) {
   await ctx.close();
 }
 
-// carte colorate (raggio 48) che si tengono premute e si spostano; restano dove le metti, anche riaprendo
+// carte (raggio 48, smussatura 100%) che si tengono premute e si spostano; restano dove le metti, anche riaprendo
 {
   const { ctx, page, errs } = await apri('dark', { touch: false });
-  const look = await page.evaluate(() => [...document.querySelectorAll('#board .bc:not(.done):not(.gone)')].map((c) => { const st = getComputedStyle(c); return { r: st.borderTopLeftRadius, bg: st.backgroundImage, ink: getComputedStyle(c.querySelector('.bc-title')).color, cls: c.className }; }));
+  const look = await page.evaluate(() => [...document.querySelectorAll('#board .bc:not(.done):not(.gone)')].map((c) => { const st = getComputedStyle(c), t = getComputedStyle(c.querySelector('.bc-tile')); return { r: st.borderTopLeftRadius, clip: c.style.clipPath, tile: t.backgroundImage, tileInk: t.color, cls: c.className }; }));
   check(look.length && look.every((l) => l.r === '48px'), `spostare: tutte le carte dovevano avere raggio 48 (${[...new Set(look.map((l) => l.r))].join(', ')})`);
-  check(look.every((l) => l.bg.includes('gradient') && !/250, 250, 250/.test(l.bg)), 'spostare: le carte dovevano essere nel loro colore, non bianche');
-  check(look.filter((l) => l.cls.includes('ink-light')).every((l) => l.ink === 'rgb(247, 248, 252)') && look.filter((l) => l.cls.includes('ink-dark')).every((l) => l.ink === 'rgb(21, 21, 21)'), 'spostare: il testo doveva essere chiaro sui colori scuri e scuro su quelli chiari');
+  // smussatura 100%: il contorno è un path calcolato (squircle.js), non un angolo tondo; con raggio 48 la curva prende 96 px di lato
+  check(look.every((l) => l.clip.startsWith('path("M')) && look.some((l) => /a 48 48 0 0 1 0 0/.test(l.clip)), `spostare: le carte dovevano avere il contorno squircle (${look.map((l) => l.clip.slice(0, 30)).join(' | ')})`);
+  check(await page.evaluate(() => document.querySelector('.day-box').style.clipPath.startsWith('path(')), 'spostare: anche il box doveva avere gli angoli continui');
+  check(look.every((l) => l.tile.includes('gradient')), 'spostare: la tessera doveva avere il colore del progetto');
+  check(look.filter((l) => l.cls.includes('ink-light')).every((l) => l.tileInk === 'rgb(247, 248, 252)') && look.filter((l) => l.cls.includes('ink-dark')).every((l) => l.tileInk === 'rgb(21, 21, 21)'), 'spostare: sulla tessera il testo doveva essere chiaro sui colori scuri e scuro su quelli chiari');
   const k = await page.evaluate(() => [...document.querySelectorAll('#board .bw')].find((w) => w.querySelector('.bc:not(.done)'))?.dataset.k);
   const pos = () => page.evaluate((k) => { const w = document.querySelector(`.bw[data-k="${CSS.escape(k)}"]`); return { x: parseFloat(w.style.left), y: parseFloat(w.style.top) }; }, k);
   const da = await pos();
@@ -209,6 +227,7 @@ for (const scheme of ['dark', 'light']) {
 // attività in corso: il box gioca la sequenza (frame 13 → 19) e finisce con l'arco
 for (const scheme of ['dark', 'light']) {
   const { ctx, page, errs } = await apri(scheme, { time: [9, 10], quiet: false });
+  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 5); // il tempo va avanti solo con runFor: le foto (lente) non fanno saltare passi
   const passi = [];
   for (let k = 0; k < 8; k++) {
     passi.push(await page.evaluate(() => document.querySelector('.day-box')?.dataset.step ?? null));
