@@ -1737,3 +1737,26 @@ body.kb .ed-actions { padding-bottom: 8px; }
 @media (prefers-reduced-motion: reduce) { #app.board-mode::after, #app.board-mode.bar-open .board-plane { transition: none; } }
 @media (prefers-reduced-transparency: reduce) { #app.board-mode.thinking::after { opacity: 0.35; } }
 @media (min-width: 760px) { #app.board-mode .bar { left: 50%; right: auto; width: min(640px, calc(100vw - 32px)); translate: -50% 0; } }
+
+/* il mazzo come una pila: la carta in cima e, sotto, i bordi delle altre */
+.board .deck { position: relative; width: 100%; height: 100%; border-radius: 48px; }
+.board .deck > i { position: absolute; transform: none; box-shadow: none; transition: transform 0.4s var(--ease-ios); }
+.board .dk-l1 { left: 12px; right: 12px; top: 16px; height: 104px; border-radius: 46px; background: color-mix(in srgb, var(--nv-card) 86%, var(--dc)); opacity: 0.9; }
+.board .dk-l2 { left: 26px; right: 26px; top: 32px; height: 104px; border-radius: 44px; background: color-mix(in srgb, var(--nv-card) 74%, var(--dc)); opacity: 0.75; }
+.board .deck:hover .dk-l1, .board .deck:focus-visible .dk-l1 { transform: translateY(4px); }
+.board .deck:hover .dk-l2, .board .deck:focus-visible .dk-l2 { transform: translateY(8px); }
+.dk-card { position: absolute; left: 0; right: 0; top: 0; height: 104px; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 12px 14px 12px 12px; border-radius: 48px; background: var(--nv-card); color: var(--nv-ink); }
+.dk-card .bc-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dk-card .bc-title { color: var(--nv-ink); font-size: 16px; line-height: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dk-card .bc-meta { font-size: 13.5px; color: var(--nv-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dk-card.ink-light .bc-tile { color: #F7F8FC; } .dk-card.ink-dark .bc-tile { color: #151515; }
+.dk-card .bc-check { margin: -8px -8px -8px 0; flex: none; }
+.dk-card .bc-check i { width: 30px; height: 30px; border-radius: 15px; background: transparent; box-shadow: inset 0 0 0 1.6px var(--nv-line); }
+.dk-card .bc-check svg { width: 15px; height: 15px; opacity: 0.35; color: var(--nv-ink); }
+.dk-n { position: absolute; top: 8px; left: 46px; min-width: 20px; height: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 10px; display: grid; place-items: center; background: var(--nv-go); color: var(--nv-go-ink); font-size: 12px; font-weight: 700; }
+
+/* «Adesso»: l'etichetta sta sopra il titolo, non accanto */
+.board .bw > .pc.now-anchor { display: flex; flex-direction: column; }
+.board .now-anchor .pc-label { position: static; order: -1; padding: 16px 18px 0; }
+.board .now-anchor .pc-body { padding-top: 6px; }
+.board .now-anchor .pc-quote { padding-right: 0; }

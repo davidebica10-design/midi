@@ -915,7 +915,7 @@ function renderDayView(animate, opts = {}) {
 const boardMode = () => state.prefs.ui?.board !== false;
 const BOARD_S = { min: 0.4, max: 1.6 };
 // gli elementi con gli angoli continui (raggio da data-sq, altrimenti 48)
-const SQ_SEL = '.bc, .bc-tile, .bc-panel, .day-box, .deck > i, .dk-note, .bw > .pc, #bfx-card, .bfx-date, #app.board-mode .mini-sum, #app.board-mode .reply-card';
+const SQ_SEL = '.bc, .bc-tile, .bc-panel, .day-box, .deck > i, .dk-card, .bw > .pc, #bfx-card, .bfx-date, #app.board-mode .mini-sum, #app.board-mode .reply-card';
 let boardCardMap = new Map();
 let bp = { x: 0, y: -24, s: 1 }, boardRects = {}, boardBox = null, boardBounds = null, boardFor = '', boardKeys = new Set(), boardPills = new Set(), lastBoardHtml = '';
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -994,15 +994,15 @@ function savePin(day, key, p) {
 // sotto la nota con le iniziali, il progetto e il titolo. Un tocco lo apre: le carte si spargono sulla lavagna.
 let openDecks = new Set();
 function deckHtml(d, i) {
+  // il mazzo come una pila di carte: in cima la prossima (tessera del progetto, titolo, quando), sotto si vedono le altre
   const next = d.cards[0];
-  const { hex } = boardColor(next);
+  const { hex, ink } = boardColor(next);
   const col = safeColor(d.project.color) || hex;
   const check = next.type === 'task' ? `<button type="button" class="bc-check" data-check="${esc(next.id)}" aria-label="Segna come fatta: ${esc(next.title)}" aria-pressed="false"><i>${ICON_CHECK}</i></button>` : '';
   const label = `${d.project.name}: ${d.cards.length} carte, la prossima è ${next.title} alle ${next.start}. Apri il mazzo`;
-  return `<div class="deck" role="button" tabindex="0" data-deck="${esc(d.id)}" style="--dc:${col};--i:${i}" aria-label="${esc(label)}">
-    <i class="dk-t1" data-sq="44" aria-hidden="true"></i><i class="dk-t2" data-sq="44" aria-hidden="true"></i>
-    <div class="dk-top"><span class="bc-time">${esc(next.start || '')}</span>${check}</div>
-    <div class="dk-note" data-sq="30"><span class="dk-av" aria-hidden="true">${esc(initials(d.project.name))}</span><span class="dk-tx"><small>${esc(d.project.name)} · ${d.cards.length}</small><b>${esc(next.title)}</b></span></div>
+  return `<div class="deck" role="button" tabindex="0" data-deck="${esc(d.id)}" style="--dc:${col};--bc:${col};--i:${i}" aria-label="${esc(label)}">
+    <i class="dk-l2" data-sq="44" aria-hidden="true"></i><i class="dk-l1" data-sq="46" aria-hidden="true"></i>
+    <div class="dk-card ink-${ink}" data-sq="48"><span class="bc-tile" data-sq="15" aria-hidden="true">${esc(initials(d.project.name))}</span><span class="bc-txt"><b class="bc-title">${esc(next.title)}</b><span class="bc-meta">${esc(next.start || '')} · ${esc(d.project.name)}</span></span>${check}<span class="dk-n" aria-hidden="true">${d.cards.length}</span></div>
   </div>`;
 }
 
@@ -1080,7 +1080,7 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
       onBoard.push(c);
       const d = decks.get(c.id);
       if (d) {
-        if (!dealt.has(d.id)) { dealt.add(d.id); entries.push({ key: 'deck:' + d.id, near: prevKey, w: 210, h: 210, html: deckHtml(d, entries.length) }); prevKey = 'deck:' + d.id; }
+        if (!dealt.has(d.id)) { dealt.add(d.id); entries.push({ key: 'deck:' + d.id, near: prevKey, w: 232, h: 136, html: deckHtml(d, entries.length) }); prevKey = 'deck:' + d.id; }
         continue;
       }
       const gone = concluded(c);
