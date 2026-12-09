@@ -1760,3 +1760,11 @@ body.kb .ed-actions { padding-bottom: 8px; }
 .board .now-anchor .pc-label { position: static; order: -1; padding: 16px 18px 0; }
 .board .now-anchor .pc-body { padding-top: 6px; }
 .board .now-anchor .pc-quote { padding-right: 0; }
+
+/* «Perché a quest'ora» nella scheda, «Come funziona» nel contesto (PAIR) */
+.ed-why ul { margin: 0 4px 6px; padding-left: 18px; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+.ed-why li + li { margin-top: 4px; }
+.ed-why-n { margin: 6px 4px 4px; font-size: 13px; color: var(--ink-3); }
+.card.how { padding: 14px 16px; display: grid; gap: 10px; }
+.card.how p { margin: 0; font-size: 14px; line-height: 1.45; color: var(--ink-2); }
+.card.how b { color: var(--ink); }

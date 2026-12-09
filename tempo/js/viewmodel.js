@@ -403,3 +403,38 @@ export function answerLocally(question, sum, state) {
   if (/(saltat|salto|perso)/.test(q)) return sum.points.find((p) => p.startsWith('Negli ultimi 7 giorni')) || 'Negli ultimi 7 giorni non hai saltato sessioni.';
   return null;
 }
+
+/**
+ * «Perché a quest'ora»: i motivi dello scheduler (block.why) in frasi brevi.
+ * Spiega solo regole vere del motore, mai ipotesi. Per un orario scelto da te lo dice e basta.
+ */
+export function whyLines(block, today = null) {
+  if (!block) return [];
+  if (block.type === 'pinned' || block.type === 'event') return ['L\'orario l\'hai scelto tu: non lo sposto.'];
+  if (block.type === 'doing' || block.type === 'current') return ['È in corso: resta dov\'è.'];
+  if (block.type !== 'flex') return [];
+  const deadline = (n) => (n <= 0 ? 'Scade oggi: viene prima di tutto il resto.' : n === 1 ? 'Scade domani: va fatta prima.' : 'Scade tra 2 giorni: va fatta presto.');
+  const T = {
+    deadline: (v) => deadline(v),
+    late: () => 'Era per un giorno passato: la recuperi appena c\'è spazio.',
+    resume: () => 'L\'avevi iniziata: prima finisci, poi apri altro.',
+    after: (v) => `Viene dopo «${v}», che va finita prima.`,
+    window: (v) => `Hai chiesto ${windowLabel(v)}.`,
+    focus: (v) => `È lavoro di concentrazione: va ${windowLabel(v)}, quando rendi di più.`,
+    full: (v) => `${cap(windowLabel(v))} non aveva spazio al momento giusto: è il primo spazio libero fuori da lì.`,
+    heavyRest: () => 'Lascia una pausa dopo un\'attività pesante.',
+    high: () => 'L\'hai segnata importante.',
+    goal: (v) => `L'obiettivo collegato scade ${today && v ? dateLong(v, today) : 'presto'}.`,
+    first: () => 'È il primo spazio libero abbastanza lungo.',
+    split: (v) => `Oltre la tua sessione più lunga ti fermo: il resto (${durLabel(v)}) passa al giorno dopo.`,
+  };
+  return (block.why || []).map((w) => T[w.k]?.(w.v)).filter(Boolean);
+}
+
+/**
+ * Hai rifiutato più proposte dell'assistente di fila? (annullate o scartate, nei 10 minuti)
+ * Allora conviene chiederti cosa non va e darti la strada a mano (PAIR, «Errors + Graceful Failure»).
+ */
+export function rejectedTooOften(times, now, { n = 2, within = 10 * 60e3 } = {}) {
+  return (times || []).filter((t) => now - t <= within).length >= n;
+}
