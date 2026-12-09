@@ -915,30 +915,61 @@ function renderDayView(animate, opts = {}) {
 const boardMode = () => state.prefs.ui?.board !== false;
 const BOARD_S = { min: 0.4, max: 1.6 };
 // gli elementi con gli angoli continui (raggio da data-sq, altrimenti 48)
-const SQ_SEL = '.bc, .bc-tile, .bc-panel, .day-box, .deck > i, .dk-note, .bw > .pc, #bfx-card, .bfx-date';
+const SQ_SEL = '.bc, .bc-tile, .bc-panel, .day-box, .deck > i, .dk-card, .bw > .pc, #bfx-card, .bfx-date, #app.board-mode .mini-sum, #app.board-mode .reply-card';
 let boardCardMap = new Map();
 let bp = { x: 0, y: -24, s: 1 }, boardRects = {}, boardBox = null, boardBounds = null, boardFor = '', boardKeys = new Set(), boardPills = new Set(), lastBoardHtml = '';
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// Le carte della lavagna (come una scrivania di carte che galleggiano): carta chiara, in alto la tessera
-// nel colore del progetto, il titolo e quando; la spunta a destra. Le lunghe hanno sotto il riquadro colorato
-// (o la foto) con l'ora grande. Tutti gli angoli sono continui: raggio 48, smussatura 100% (squircle.js).
-function boardCardHtml(c, i, gone, panel) {
+// Le carte della lavagna, come le carte di un sistema che lavora per te: in alto la tessera nel colore del
+// progetto, il titolo e quando, la spunta a destra. Le carte «ricche» (lunghe, con note, lista, foto o persone)
+// hanno sotto una riga che spiega, gli allegati (progetto, lista, con chi) e, solo sulla prossima cosa da fare
+// o su quella in corso, il pulsante per farla. Le fatte diventano conferme sottili.
+// Angoli continui ovunque: raggio 48, smussatura 100% (squircle.js).
+const INV_SAY = { attesa: 'in attesa di risposta', si: 'ha detto sì', no: 'non può', altro: 'propone un altro orario', spostata: 'spostata' };
+function boardCardInfo(c) {
+  const it = state.items.find((x) => x.id === (c.itemId || c.id)) || null;
+  const inv = it ? invites().filter((x) => x.itemId === it.id).slice(0, 1)[0] || null : null;
+  const notes = String(it?.notes || '').trim().split('\n')[0].slice(0, 140);
+  return { it, inv, notes };
+}
+function boardCardHtml(c, i, gone, rich, { next = false, live = null } = {}) {
   const { hex, ink } = boardColor(c);
   const isTask = c.type === 'task', isEvent = c.type === 'event', done = !!c.done;
+  const { inv, notes } = boardCardInfo(c);
   const waiting = inviteWaiting(c.itemId || c.id);
-  const ck = isEvent && c.checklist?.length ? `${c.checklist.filter((x) => x.done).length} di ${c.checklist.length} nella lista` : '';
+  const isLive = !!live && !done;
   const span = isEvent ? `${c.start}–${c.end}` : `${c.start} · ${durLabel(c.minutes)}`;
-  const sub = done ? `Fatto alle ${c.doneAt}` : waiting ? 'In attesa di risposta' : panel ? (c.project?.name || (isEvent ? 'Impegno' : 'Attività')) : span;
+  const sub = done ? `Fatto alle ${c.doneAt}` : isLive ? `In corso · fino alle ${live.until}` : waiting ? `${span} · in attesa` : span;
   const kind = isEvent ? (c.recurring ? 'Impegno ricorrente' : 'Impegno fisso') : 'Attività';
   const when = done ? `fatta alle ${c.doneAt}` : isEvent ? `dalle ${c.start} alle ${c.end}` : `alle ${c.start}, ${durLabel(c.minutes)}`;
-  const name = `${kind}: ${c.title}, ${when}${waiting ? ', in attesa di risposta' : ''}${c.project ? ', ' + c.project.name : ''}`;
-  const cls = ['bc', 'ink-' + ink, panel ? 'has-panel' : 'compact', done ? 'done' : '', gone && !done ? 'gone' : '', waiting ? 'waiting' : '', changedIds.has(c.itemId) ? 'flash' : ''].filter(Boolean).join(' ');
+  const name = `${kind}: ${c.title}, ${when}${isLive ? ', in corso' : ''}${waiting ? ', in attesa di risposta' : ''}${c.project ? ', ' + c.project.name : ''}`;
+  const cls = ['bc', 'ink-' + ink, rich ? 'rich' : 'compact', done ? 'done' : '', gone && !done ? 'gone' : '', waiting ? 'waiting' : '', isLive ? 'live' : '', next ? 'next' : '', changedIds.has(c.itemId) ? 'flash' : ''].filter(Boolean).join(' ');
   const check = isTask ? `<button type="button" class="bc-check" data-check="${esc(c.id)}" aria-label="${done ? 'Riapri' : 'Segna come fatta'}: ${esc(c.title)}" aria-pressed="${done}"><i>${ICON_CHECK}</i></button>` : '';
   const tile = `<span class="bc-tile" data-sq="15" aria-hidden="true">${esc(initials(c.project?.name || c.title))}</span>`;
   const head = `<div class="bc-head">${tile}<span class="bc-txt"><b class="bc-title">${c.important ? '<i class="imp" title="Importante"></i>' : ''}${esc(c.title)}</b><span class="bc-meta"><span>${esc(sub)}</span></span></span>${check}</div>`;
-  const big = panel ? `<div class="bc-panel" data-sq="36">${c.image ? imgTag(c.image) : ''}<span class="bc-big">${esc(done ? c.doneAt || '' : c.start || '')}</span><span class="bc-until">${esc(done ? 'fatta' : waiting ? 'proposta mandata' : ck || (isEvent ? `fino alle ${c.end}` : durLabel(c.minutes)))}</span></div>` : '';
-  return `<div class="${cls}" role="button" tabindex="0" data-item="${esc(c.id)}" style="--bc:${hex};--i:${i}" aria-label="${esc(name)}">${head}${big}</div>`;
+  if (!rich) return `<div class="${cls}" role="button" tabindex="0" data-item="${esc(c.id)}" style="--bc:${hex};--i:${i}" aria-label="${esc(name)}">${head}</div>`;
+  // la riga che spiega: le note, o a che punto è la proposta
+  const desc = waiting ? `Hai proposto ${inv?.to ? `a ${inv.to}` : 'questo impegno'}. Aspetti la risposta.` : notes;
+  // gli allegati: al massimo due, nell'ordine progetto, lista, con chi
+  const att = [];
+  if (c.project) att.push(`<span class="bc-chip"><i class="bc-dot" style="background:${safeColor(c.project.color) || hex}" aria-hidden="true"></i><span><b>${esc(c.project.name)}</b><small>Progetto</small></span></span>`);
+  if (c.checklist?.length) att.push(`<span class="bc-chip"><i class="bc-dot list" aria-hidden="true">${ICON_CHECK}</i><span><b>Lista</b><small>${c.checklist.filter((x) => x.done).length} di ${c.checklist.length}</small></span></span>`);
+  if (inv) { const who = inv.role === 'inviata' ? inv.to || 'Proposta' : inv.from || 'Un contatto'; att.push(`<span class="bc-chip"><i class="bc-av" aria-hidden="true">${esc(initials(who))}</i><span><b>${esc(who)}</b><small>${esc(inv.role === 'inviata' ? INV_SAY[inv.status] || '' : 'te l\'ha proposta')}</small></span></span>`); }
+  // in corso: quanto ne è passato
+  let bar = '';
+  if (isLive) {
+    const s0 = parseHM(c.start), e0 = isEvent ? parseHM(c.end) : s0 + (Number(c.minutes) || 30);
+    const pct = Math.max(2, Math.min(100, Math.round(((nowMin() - s0) / Math.max(1, e0 - s0)) * 100)));
+    bar = `<div class="bc-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${pct}% passato"><i style="width:${pct}%"></i></div>`;
+  }
+  // il pulsante: solo sulla prossima cosa o su quella in corso
+  const act = done ? null : isLive ? (isTask ? ['complete', 'Fatto'] : null) : next ? ['start', 'Inizia'] : null;
+  return `<div class="${cls}" role="button" tabindex="0" data-item="${esc(c.id)}" style="--bc:${hex};--i:${i}" aria-label="${esc(name)}">${head}
+    ${c.image ? `<div class="bc-panel" data-sq="36">${imgTag(c.image)}</div>` : ''}
+    ${desc ? `<p class="bc-desc">${esc(desc)}</p>` : ''}${bar}
+    ${att.length ? `<div class="bc-att">${att.slice(0, 2).join('')}</div>` : ''}
+    ${act ? `<button type="button" class="bc-act" data-cact="${act[0]}" data-id="${esc(c.itemId || c.id)}">${act[1]}<span class="sr-only">: ${esc(c.title)}</span></button>` : ''}
+  </div>`;
 }
 
 // Le carte che sposti a mano restano dove le metti, giorno per giorno. È solo aspetto della pagina:
@@ -963,19 +994,24 @@ function savePin(day, key, p) {
 // sotto la nota con le iniziali, il progetto e il titolo. Un tocco lo apre: le carte si spargono sulla lavagna.
 let openDecks = new Set();
 function deckHtml(d, i) {
+  // il mazzo come una pila di carte: in cima la prossima (tessera del progetto, titolo, quando), sotto si vedono le altre
   const next = d.cards[0];
-  const { hex } = boardColor(next);
+  const { hex, ink } = boardColor(next);
   const col = safeColor(d.project.color) || hex;
   const check = next.type === 'task' ? `<button type="button" class="bc-check" data-check="${esc(next.id)}" aria-label="Segna come fatta: ${esc(next.title)}" aria-pressed="false"><i>${ICON_CHECK}</i></button>` : '';
   const label = `${d.project.name}: ${d.cards.length} carte, la prossima è ${next.title} alle ${next.start}. Apri il mazzo`;
-  return `<div class="deck" role="button" tabindex="0" data-deck="${esc(d.id)}" style="--dc:${col};--i:${i}" aria-label="${esc(label)}">
-    <i class="dk-t1" data-sq="44" aria-hidden="true"></i><i class="dk-t2" data-sq="44" aria-hidden="true"></i>
-    <div class="dk-top"><span class="bc-time">${esc(next.start || '')}</span>${check}</div>
-    <div class="dk-note" data-sq="30"><span class="dk-av" aria-hidden="true">${esc(initials(d.project.name))}</span><span class="dk-tx"><small>${esc(d.project.name)} · ${d.cards.length}</small><b>${esc(next.title)}</b></span></div>
+  return `<div class="deck" role="button" tabindex="0" data-deck="${esc(d.id)}" style="--dc:${col};--bc:${col};--i:${i}" aria-label="${esc(label)}">
+    <i class="dk-l2" data-sq="44" aria-hidden="true"></i><i class="dk-l1" data-sq="46" aria-hidden="true"></i>
+    <div class="dk-card ink-${ink}" data-sq="48"><span class="bc-tile" data-sq="15" aria-hidden="true">${esc(initials(d.project.name))}</span><span class="bc-txt"><b class="bc-title">${esc(next.title)}</b><span class="bc-meta">${esc(next.start || '')} · ${esc(d.project.name)}</span></span>${check}<span class="dk-n" aria-hidden="true">${d.cards.length}</span></div>
   </div>`;
 }
 
-function dayBoxHtml(b, v, fresh, enter, live) {
+/** «2 di 7 fatte»: conta le attività (gli impegni fissi non si «fanno»), come il riepilogo della barra. */
+function tasksDone(v) {
+  const t = v.cards.filter((c) => c.type === 'task');
+  return t.length ? `${t.filter((c) => c.done).length} di ${t.length} fatte` : 'niente da fare';
+}
+function dayBoxHtml(b, v, fresh, enter, live, next = null) {
   const pills = b.pills.map((p, j) => `<button type="button" class="db-pill${p.done ? ' done' : ''}${live && p.key === live.key ? ' cur' : ''}${fresh.has(p.key) ? ' new' : ''}" data-pill="${esc(p.key)}" style="--pc:${p.color};--j:${j}" aria-label="${esc(`${p.title}${p.done ? ', fatta' : ''}${live && p.key === live.key ? ', in corso' : ''}: mostrala sulla lavagna`)}"></button>`).join('');
   const what = b.total ? `${b.done} di ${b.total} fatte` : 'niente in programma';
   const pct = b.total ? Math.round((b.done / b.total) * 100) : 0;
@@ -988,6 +1024,7 @@ function dayBoxHtml(b, v, fresh, enter, live) {
   return `<div class="dbx" data-k="boxw"><div class="day-box${b.pills.length > 8 ? ' many' : ''}${enter ? ' in' : ''}${live ? ' live' : ''}" data-k="box"${live ? ` style="--lc:${live.color}" data-step="${live.key === livePlayed ? liveStep : -1}"` : ''}>
     ${gauge}<button type="button" class="db-date" data-box="1" aria-label="${esc(`${b.n} ${b.month}, ${what}. Apri il calendario`)}"><b class="db-n">${b.n}</b><span class="db-m">${esc(b.month)}</span></button>
     ${pills ? `<div class="db-pills" role="group" aria-label="Le carte di oggi">${pills}</div>` : ''}
+    <div class="db-sum" aria-hidden="true">${esc(tasksDone(v))}</div>${next ? `<div class="db-sum">Poi ${esc(next.title)} alle ${esc(next.start)}</div>` : ''}
   </div></div>`;
 }
 
@@ -997,7 +1034,7 @@ function liveOf(v) {
   if (!b || b.kind === 'rest') return null;
   const it = state.items.find((x) => x.id === (b.itemId || b.id));
   const pr = it?.project ? projectOf(state, it.project) : null;
-  return { key: String(b.id), title: b.title, until: b.until, color: boardColor({ itemId: it?.id || b.id, id: b.id, title: b.title, color: it?.color || null, project: pr ? { color: pr.color } : null }).hex };
+  return { key: String(b.id), itemId: it?.id || b.itemId || b.id, title: b.title, until: b.until, color: boardColor({ itemId: it?.id || b.id, id: b.id, title: b.title, color: it?.color || null, project: pr ? { color: pr.color } : null }).hex };
 }
 
 // la sequenza del box (box piccolo → frame 13 → 19): ogni passo è una classe; la si gioca una volta per attività in corso
@@ -1033,18 +1070,26 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
   for (const d of decksOf(v.cards, concluded)) if (!openDecks.has(d.id)) for (const c of d.cards) decks.set(c.id, d);
   const onBoard = [], later = [], dealt = new Set();
   let prevKey = null;
+  const live = liveOf(v);
+  // la prossima cosa da fare (da adesso in poi, non conclusa): solo lei ha il pulsante «Inizia»
+  const nowHM0 = fmtMin(nowMin());
+  const nextCard = v.isToday ? v.cards.find((c) => (c.type === 'task' || c.type === 'event') && !c.done && !concluded(c) && (!live || (c.itemId || c.id) !== live.itemId) && (c.end || c.start || '') >= nowHM0) : null;
   for (const c of v.cards) {
     if (c.type === 'pause') continue;
     if (c.type === 'task' || c.type === 'event') {
       onBoard.push(c);
       const d = decks.get(c.id);
       if (d) {
-        if (!dealt.has(d.id)) { dealt.add(d.id); entries.push({ key: 'deck:' + d.id, near: prevKey, w: 210, h: 210, html: deckHtml(d, entries.length) }); prevKey = 'deck:' + d.id; }
+        if (!dealt.has(d.id)) { dealt.add(d.id); entries.push({ key: 'deck:' + d.id, near: prevKey, w: 232, h: 136, html: deckHtml(d, entries.length) }); prevKey = 'deck:' + d.id; }
         continue;
       }
       const gone = concluded(c);
+      const isLive = !!live && (c.itemId || c.id) === live.itemId;
+      const { notes, inv } = boardCardInfo(c);
       const sz = cardSize({ ...c, gone });
-      (gone ? later : entries).push({ key: c.id, gone, near: prevKey, w: sz.w, h: sz.h, html: boardCardHtml(c, entries.length + later.length, gone, sz.panel) });
+      // ricca: lunga, con foto, note, lista o persone, oppure la prossima / quella in corso; l'altezza la decide il contenuto
+      const rich = !c.done && (sz.panel || !!notes || !!c.checklist?.length || !!inv || isLive || c === nextCard);
+      (gone ? later : entries).push({ key: c.id, gone, near: prevKey, w: sz.w, h: rich ? 0 : sz.h, html: boardCardHtml(c, entries.length + later.length, gone, rich, { next: c === nextCard, live: isLive ? live : null }) });
       prevKey = c.id;
     } else entries.push({ key: (c.type === 'missed' ? 'm:' : c.type === 'unscheduled' ? 'u:' : 'x:') + (c.id || c.at || c.a), w: 230, html: cardHtml({ ...c, r: 0 }, entries.length) });
   }
@@ -1053,7 +1098,6 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
 
   boardCardMap = new Map(onBoard.map((c) => [String(c.id), c]));
   const cd = $('#crumb-day'); if (cd) cd.textContent = dateOf(v.day).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
-  const live = liveOf(v);
   const box = dayBox(v.day, onBoard);
   if (live && !box.pills.some((p) => p.key === live.key)) { // al suo posto nell'ordine della giornata
     const nowHM = fmtMin(nowMin()), at = onBoard.findIndex((c) => (c.start || '') > nowHM);
@@ -1061,7 +1105,7 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
     box.total++;
   } // l'attività in corso ha sempre la sua pillola
   const freshPills = new Set(boardPills.size ? box.pills.map((p) => p.key).filter((k) => !boardPills.has(k)) : []);
-  const html = `<div class="board" id="board" aria-label="${esc(`Lavagna del ${box.n} ${box.month}`)}"><div class="board-plane" id="board-plane">${dayBoxHtml(box, v, freshPills, animate, live)}${entries.map((e) => `<div class="bw${e.h ? ' sz' : ''}${animate || (boardKeys.size && !boardKeys.has(e.key)) ? ' in' : ''}" data-k="${esc(e.key)}" style="width:${e.w}px;${e.h ? `height:${e.h}px;` : ''}--i:${entries.indexOf(e)}">${e.html}</div>`).join('')}</div></div>`;
+  const html = `<div class="board" id="board" aria-label="${esc(`Lavagna del ${box.n} ${box.month}`)}"><div class="board-plane" id="board-plane">${dayBoxHtml(box, v, freshPills, animate, live, nextCard)}${entries.map((e) => `<div class="bw${e.h ? ' sz' : ''}${animate || (boardKeys.size && !boardKeys.has(e.key)) ? ' in' : ''}" data-k="${esc(e.key)}" style="width:${e.w}px;${e.h ? `height:${e.h}px;` : ''}--i:${entries.indexOf(e)}">${e.html}</div>`).join('')}</div></div>`;
   if (!animate && !first && html === lastBoardHtml && col.querySelector('#board')) return;
   lastBoardHtml = html;
   col.innerHTML = html;
@@ -1085,7 +1129,7 @@ function renderBoard(v, sc, { anchor, concluded, animate }) {
   const prev = {};
   for (const it of items) { const p = boardRects[it.key]; if (p && p.gone === it.gone) prev[it.key] = p; }
   const area = visibleArea(board);
-  const { rects, box: br, bounds } = layoutBoard(items, { box: bsz, gap: 32, /* carte che galleggiano, con aria intorno */ prev, pinned: pinsFor(v.day), prevBox: boardBox, aspect: Math.min(2, Math.max(0.45, area.w / Math.max(1, area.h))) });
+  const { rects, box: br, bounds } = layoutBoard(items, { box: bsz, gap: 32, /* carte che galleggiano, con aria intorno */ prev, pinned: pinsFor(v.day), prevBox: boardBox, aspect: area.w < 520 ? 0.22 /* telefono: una colonna da scorrere, carte intere */ : Math.min(2, Math.max(0.45, area.w / Math.max(1, area.h))) });
   boxEl.parentElement.style.left = `${br.x + br.w / 2}px`; boxEl.parentElement.style.top = `${br.y + br.h / 2}px`; // il box si posiziona dal centro: cresce e cala restando lì
   boardBox = { w: bsz.w, h: bsz.h };
   const moved = [];
@@ -1147,7 +1191,6 @@ function applyPan(smooth = false) {
 // ---- il focus: tocchi una carta, lei viene avanti più grande e tutto il resto si sfoca.
 // Dentro: quando, il progetto, con chi (se l'hai proposta a qualcuno), la lista e le note; in fondo le azioni,
 // tutte quelle di sempre (quickOp, startFocusFor, il foglio): il focus è solo un modo di guardare.
-const INV_SAY = { attesa: 'in attesa di risposta', si: 'ha detto sì', no: 'non può', altro: 'propone un altro orario', spostata: 'spostata' };
 let bfxFrom = null, bfxId = null;
 function boardFocusHtml(c) {
   const it = state.items.find((x) => x.id === (c.itemId || c.id));
@@ -1386,7 +1429,8 @@ function bindBoard() {
   // la barra in basso della lavagna: Oggi | Calendario, e «+» che apre la scrittura
   $('#tab-cal').addEventListener('click', () => openOverview());
   $('#tab-today').addEventListener('click', () => { bp = { x: 0, y: homeY(), s: 1 }; applyPan(true); });
-  $('#fab-add').addEventListener('click', () => openBar());
+  // «Chiedi a Tempo»: apre la barra; un tocco sull'onda parte subito a dettare (dove il telefono sa farlo)
+  $('#fab-add').addEventListener('click', (e) => { openBar(); if (SR && e.target.closest('.fab-wave')) { setComposing(true); toggleMic(); } });
   // le briciole in alto quando guardi la lavagna da lontano: Tutto (il calendario) › il giorno (torna vicino)
   $('#crumbs').addEventListener('click', (e) => {
     const b = e.target.closest('[data-crumb]');
@@ -3386,6 +3430,12 @@ function bind() {
       commit('Lista', () => { applyOps(state, [{ action: 'check_item', id: owner, item_id: item, done: !now?.done }]); });
       return;
     }
+    const ca = e.target.closest('[data-cact]');
+    if (ca) {
+      e.stopPropagation();
+      if (ca.dataset.cact === 'start') startFocusFor(ca.dataset.id); else quickOp('complete', ca.dataset.id);
+      return;
+    }
     const chk = e.target.closest('[data-check]');
     if (chk) {
       e.stopPropagation();
@@ -3420,7 +3470,7 @@ function bind() {
     if (e.target.closest('[data-rest]')) { openRestSheet(); return; }
     const c = e.target.closest('[data-item]');
     if (c && !/^rest:/.test(c.dataset.item)) {
-      if (c.classList.contains('bc') && c.closest('#board')) { openBoardFocus(c.dataset.item, c); return; }
+      if ((c.classList.contains('bc') || c.classList.contains('now-anchor')) && c.closest('#board')) { openBoardFocus(c.dataset.item, c); return; }
       sheetFrom = c.getBoundingClientRect(); openSheet(c.dataset.item);
     }
   });
@@ -3428,7 +3478,7 @@ function bind() {
     if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.rest) { e.preventDefault(); openRestSheet(); return; }
     if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.item && !/^rest:/.test(e.target.dataset.item)) {
       e.preventDefault();
-      if (e.target.classList.contains('bc') && e.target.closest('#board')) openBoardFocus(e.target.dataset.item, e.target); else openSheet(e.target.dataset.item);
+      if ((e.target.classList.contains('bc') || e.target.classList.contains('now-anchor')) && e.target.closest('#board')) openBoardFocus(e.target.dataset.item, e.target); else openSheet(e.target.dataset.item);
     }
   });
 

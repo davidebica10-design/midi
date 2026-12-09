@@ -114,6 +114,13 @@ export function layoutBoard(items, { box = { w: 223, h: 201 }, gap = 14, aspect 
       const amt = Math.abs(ux) * dw / 2 + Math.abs(uy) * dh / 2;
       r.x = Math.round(r.x + ux * amt); r.y = Math.round(r.y + uy * amt);
     }
+    if (r && !free(r)) { // il posto è occupato (una vicina è cresciuta, o il box): si scosta verso l'esterno, senza saltare dall'altra parte
+      const cx = r.x + w / 2, cy = r.y + h / 2, len = Math.hypot(cx, cy) || 1, ux = cx / len, uy = cy / len;
+      for (let d = 12; d <= 480; d += 12) {
+        const t = { ...r, x: Math.round(r.x + ux * d), y: Math.round(r.y + uy * d) };
+        if (free(t)) { r.x = t.x; r.y = t.y; break; }
+      }
+    }
     if (r && free(r)) { placed.push(r); rects[it.key] = r; } else todo.push({ ...it, w, h });
   }
   // 2. le altre: vicino al box e a chi le precede nella giornata

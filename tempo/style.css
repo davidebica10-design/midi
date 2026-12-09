@@ -1670,3 +1670,93 @@ body.kb .ed-actions { padding-bottom: 8px; }
 #app.board-mode .fab-add svg { opacity: 0.7; }
 #app.board-mode .fab-add span { overflow: hidden; text-overflow: ellipsis; }
 @media (prefers-reduced-transparency: reduce) { #app.board-mode .tb-tab, #app.board-mode .fab-add, .crumbs { background: var(--nv-card); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+
+/* ---------------------------------------------------------------- dentro le carte, come un sistema che lavora per te
+   testata (tessera, titolo, quando, spunta) · la riga che spiega · gli allegati · il pulsante solo sulla prossima cosa */
+.board .bc.rich { height: auto; justify-content: flex-start; padding: 14px 12px 12px; gap: 12px; }
+.board .bc.rich .bc-head { padding: 0 2px; }
+.board .bc .bc-panel { flex: none; height: 132px; padding: 0; }
+.bc-desc { margin: 0; padding: 0 4px; font-size: 14px; line-height: 19px; color: color-mix(in srgb, var(--nv-ink) 72%, transparent); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.bc-att { display: flex; gap: 8px; min-width: 0; }
+.bc-chip { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 8px; border-radius: 22px; background: var(--nv-chip); }
+.bc-chip > span { display: flex; flex-direction: column; min-width: 0; }
+.bc-chip b { font-size: 13px; line-height: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bc-chip small { font-size: 12px; line-height: 15px; color: var(--nv-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bc-dot, .bc-av { flex: none; width: 26px; height: 26px; border-radius: 9px; display: grid; place-items: center; }
+.bc-dot.list { background: var(--nv-card); color: var(--nv-ink); } .bc-dot.list svg { width: 13px; height: 13px; }
+
+.bc-av { border-radius: 13px; background: #E6FF2B; color: #151515; font-size: 12px; font-style: normal; font-weight: 700; }
+.bc-act { all: unset; box-sizing: border-box; height: 48px; width: 100%; border-radius: 24px; display: flex; align-items: center; justify-content: center; background: var(--nv-go); color: var(--nv-go-ink); font-size: 15px; font-weight: 600; cursor: pointer; }
+.bc-act:active { transform: scale(0.97); } .bc-act:focus-visible { outline: 2px solid var(--nv-ink); outline-offset: 3px; }
+.bc-bar { height: 6px; margin: 0 4px; border-radius: 3px; background: var(--nv-chip); overflow: hidden; }
+.bc-bar i { display: block; height: 100%; border-radius: 3px; background: var(--bc); }
+.board .bc.live .bc-meta { color: color-mix(in srgb, var(--bc) 60%, var(--nv-ink)); font-weight: 500; }
+.board .bc.live { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bc) 70%, transparent); }
+
+/* il box del giorno nello stesso materiale delle carte: carta chiara (grafite di sera), data grande, pillole, e sotto a che punto sei */
+#app.board-mode .day-box:not(.live) { background: var(--nv-card); box-shadow: none; }
+#app.board-mode .day-box:not(.live) .db-date { color: var(--nv-ink); }
+#app.board-mode .day-box .db-pill { border-color: color-mix(in srgb, var(--nv-ink) 10%, transparent); }
+#app.board-mode .day-box:not(.live) .db-pill.done { background: color-mix(in srgb, var(--pc) 30%, var(--nv-card)); }
+.db-sum { font-size: 13px; line-height: 16px; color: var(--nv-sub); text-align: center; max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: -4px; }
+.day-box.live .db-sum { display: none; }
+#app.board-mode .db-date:focus-visible, #app.board-mode .db-pill:focus-visible { outline-color: var(--nv-ink); }
+.day-box.live .db-pct b { font-family: "Unbounded", "Arial Black", system-ui, sans-serif; font-weight: 800; letter-spacing: -0.03em; }
+.db-gauge .g-on { stroke: var(--lc, #C42626); }
+.db-gauge .g-tr { stroke: rgba(247, 248, 252, 0.28); }
+
+/* niente doppioni: il calendario sta in basso a destra */
+#app.board-mode:not(.mode-overview) #to-overview { visibility: hidden; }
+.fab-wave { display: grid; place-items: center; width: 34px; height: 44px; margin-left: -8px; font-style: normal; }
+
+/* «Adesso» sulla lavagna: una carta di avanzamento, come le altre (etichetta in alto, titolo, barra, un pulsante) */
+.board .bw > .pc.now-anchor { padding: 0; position: relative; }
+.board .now-anchor .pc-progress, .board .now-anchor .adv-go { margin-top: 0; }
+.board .now-anchor .pc-body { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px 16px; }
+.board .now-anchor .pc-quote { font-size: 17px; line-height: 22px; font-weight: 600; letter-spacing: -0.2px; }
+.board .now-anchor .pc-desc { font-size: 14px; line-height: 19px; color: var(--nv-sub); }
+.board .now-anchor .pc-label { position: absolute; top: 16px; right: 20px; font-size: 12px; font-weight: 600; letter-spacing: 0.3px; color: var(--nv-sub); }
+.board .now-anchor .pc-quote { padding-right: 56px; }
+.board .now-anchor .pc-progress { height: 6px; border-radius: 3px; background: var(--nv-chip); }
+.board .now-anchor .pc-progress i { border-radius: 3px; background: var(--nv-ink); }
+.board .now-anchor .adv-go { height: 48px; border-radius: 24px; background: var(--nv-go); color: var(--nv-go-ink); box-shadow: none; justify-content: center; }
+
+/* «Chiedi a Tempo» dalla lavagna, come una conversazione: lo sfondo si scalda, le carte lasciano il posto,
+   il riepilogo e la risposta sono carte dello stesso materiale (angoli continui), invio nero e tondo.
+   Mentre l'AI pensa lo sfondo diventa cielo, come un pensiero in corso. */
+#app.board-mode .mini-sum, #app.board-mode .reply-card { transform: none; border-radius: 48px; background: var(--nv-card); color: var(--nv-ink); box-shadow: 0 18px 40px var(--nv-sh2); padding: 20px 22px 18px; }
+#app.board-mode .mini-sum b, #app.board-mode .mini-sum .ms-lines { font-family: inherit; }
+#app.board-mode .mini-sum .ms-bar i { background: var(--nv-ink); }
+#app.board-mode .mini-sum .ms-top span { color: var(--nv-sub); }
+#app.board-mode .bar-row { background: var(--nv-card); box-shadow: inset 0 0 0 0.5px var(--nv-line), 0 10px 26px var(--nv-sh1); }
+#app.board-mode .send { background: var(--nv-go); color: var(--nv-go-ink); }
+#app.board-mode.bar-open .board-plane { opacity: 0; transition: opacity 0.35s var(--ease); pointer-events: none; }
+#app.board-mode::after { content: ""; position: fixed; inset: 0; z-index: var(--z-glow); pointer-events: none; opacity: 0; transition: opacity 0.6s var(--ease);
+  background: radial-gradient(60% 50% at 30% 30%, rgba(120, 214, 236, 0.85), transparent 70%), radial-gradient(60% 60% at 75% 70%, rgba(170, 232, 245, 0.9), transparent 72%), linear-gradient(180deg, #8FD6EA, #CFF1F8); }
+#app.board-mode.thinking::after { opacity: 0.85; }
+@media (prefers-reduced-motion: reduce) { #app.board-mode::after, #app.board-mode.bar-open .board-plane { transition: none; } }
+@media (prefers-reduced-transparency: reduce) { #app.board-mode.thinking::after { opacity: 0.35; } }
+@media (min-width: 760px) { #app.board-mode .bar { left: 50%; right: auto; width: min(640px, calc(100vw - 32px)); translate: -50% 0; } }
+
+/* il mazzo come una pila: la carta in cima e, sotto, i bordi delle altre */
+.board .deck { position: relative; width: 100%; height: 100%; border-radius: 48px; }
+.board .deck > i { position: absolute; transform: none; box-shadow: none; transition: transform 0.4s var(--ease-ios); }
+.board .dk-l1 { left: 12px; right: 12px; top: 16px; height: 104px; border-radius: 46px; background: color-mix(in srgb, var(--nv-card) 86%, var(--dc)); opacity: 0.9; }
+.board .dk-l2 { left: 26px; right: 26px; top: 32px; height: 104px; border-radius: 44px; background: color-mix(in srgb, var(--nv-card) 74%, var(--dc)); opacity: 0.75; }
+.board .deck:hover .dk-l1, .board .deck:focus-visible .dk-l1 { transform: translateY(4px); }
+.board .deck:hover .dk-l2, .board .deck:focus-visible .dk-l2 { transform: translateY(8px); }
+.dk-card { position: absolute; left: 0; right: 0; top: 0; height: 104px; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 12px 14px 12px 12px; border-radius: 48px; background: var(--nv-card); color: var(--nv-ink); }
+.dk-card .bc-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dk-card .bc-title { color: var(--nv-ink); font-size: 16px; line-height: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dk-card .bc-meta { font-size: 13.5px; color: var(--nv-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dk-card.ink-light .bc-tile { color: #F7F8FC; } .dk-card.ink-dark .bc-tile { color: #151515; }
+.dk-card .bc-check { margin: -8px -8px -8px 0; flex: none; }
+.dk-card .bc-check i { width: 30px; height: 30px; border-radius: 15px; background: transparent; box-shadow: inset 0 0 0 1.6px var(--nv-line); }
+.dk-card .bc-check svg { width: 15px; height: 15px; opacity: 0.35; color: var(--nv-ink); }
+.dk-n { position: absolute; top: 8px; left: 46px; min-width: 20px; height: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 10px; display: grid; place-items: center; background: var(--nv-go); color: var(--nv-go-ink); font-size: 12px; font-weight: 700; }
+
+/* «Adesso»: l'etichetta sta sopra il titolo, non accanto */
+.board .bw > .pc.now-anchor { display: flex; flex-direction: column; }
+.board .now-anchor .pc-label { position: static; order: -1; padding: 16px 18px 0; }
+.board .now-anchor .pc-body { padding-top: 6px; }
+.board .now-anchor .pc-quote { padding-right: 0; }
