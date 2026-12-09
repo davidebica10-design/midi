@@ -141,3 +141,30 @@ test('layoutBoard: se il suo posto viene occupato, la carta si scosta verso l\'e
   assert.ok(!(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h), 'non si sovrappongono');
   assert.ok(a.y < prev.a.y && Math.abs(a.x - prev.a.x) < 20, `a resta sopra, solo un po' più in là (${JSON.stringify(a)})`);
 });
+
+test('taskProgress: l\'arco segue l\'attività in corso, non le carte di oggi', async () => {
+  const { taskProgress } = await import('../js/board.js');
+  const win = { start: 600, end: 720 }; // 10:00–12:00
+  // dentro la fascia: quanto ne è passato
+  let p = taskProgress({ win, now: 630, duration: 120 });
+  assert.equal(p.pct, 25); assert.equal(p.big, '25%'); assert.equal(p.when, 'fino alle 12:00');
+  // timer partito: il timer vince, anche fuori fascia
+  p = taskProgress({ win, now: 900, focus: { phase: 'work', paused: false, elapsed: 30 * 60000, total: 120 * 60000 } });
+  assert.equal(p.pct, 25); assert.equal(p.big, '90'); assert.equal(p.unit, 'min su 120'); assert.match(p.when, /fuori fascia: finiva alle 12:00/);
+  // timer in pausa
+  p = taskProgress({ win, now: 630, focus: { phase: 'work', paused: true, elapsed: 60 * 60000, total: 120 * 60000 } });
+  assert.equal(p.pct, 50); assert.equal(p.unit, 'in pausa');
+  // prima della fascia, timer non partito: i minuti già fatti, non 0% di una fascia che non è iniziata
+  p = taskProgress({ win, now: 540, spent: 30, duration: 120, focus: { phase: 'setup', elapsed: 0, total: 120 * 60000 } });
+  assert.equal(p.pct, 25); assert.equal(p.unit, 'fatto, 30 di 120 min'); assert.equal(p.when, 'fuori fascia: è alle 10:00');
+  // dopo la fascia
+  p = taskProgress({ win, now: 800, spent: 0, duration: 120 });
+  assert.equal(p.pct, 0); assert.match(p.when, /finiva alle 12:00/);
+  // timer finito
+  assert.equal(taskProgress({ focus: { phase: 'done' } }).pct, 100);
+  // senza fascia e senza durata
+  p = taskProgress({});
+  assert.equal(p.pct, 0); assert.equal(p.when, ''); assert.equal(p.unit, 'da iniziare');
+  // mai fuori da 0–100
+  assert.equal(taskProgress({ spent: 500, duration: 60 }).pct, 100);
+});
