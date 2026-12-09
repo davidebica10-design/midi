@@ -1321,6 +1321,7 @@ body.kb .ed-actions { padding-bottom: 8px; }
 .db-pct b { font-family: var(--font-title); font-weight: 700; font-size: 32px; line-height: 1; }
 .db-pct small { margin-top: 4px; font-size: 12px; line-height: 1.2; opacity: 0.6; }
 .db-pct .db-now { max-width: 128px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.8; }
+.db-pct .db-when { margin-top: 2px; max-width: 160px; white-space: normal; opacity: 0.6; }
 /* 1: la pillola in corso esce un poco dalla fila */
 .day-box.live[data-step="1"] .db-pill.cur { transform: translateY(16px); }
 .day-box.live[data-step="1"] .db-pill:not(.cur) { height: 19px; }

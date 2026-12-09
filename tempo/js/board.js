@@ -184,3 +184,33 @@ export function gaugeSegments(pct, { cx = 100, cy = 100, r = 84, n = 5, from = 2
     return { d: arc(a0, a1), fill, dFill: fill > 0 ? arc(a0, a0 - span * fill) : '' };
   });
 }
+
+const hm = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(Math.round(m) % 60).padStart(2, '0')}`;
+
+/**
+ * Quanto è avanti l'attività in corso, per l'arco del box (non le carte di oggi).
+ * - timer partito: il tempo del timer (minuti che restano su quelli scelti);
+ * - dentro la sua fascia di oggi: quanto della fascia è passato;
+ * - fuori dalla fascia (prima, dopo) o senza fascia: i minuti già fatti su quelli previsti.
+ * `focus` = { phase, paused, elapsed, total } (ms, da focusView); `win` = { start, end } in minuti del giorno;
+ * `spent` e `duration` in minuti. Esce { pct 0–100, big, unit, when }: il numero grande, la riga sotto, la fascia.
+ */
+export function taskProgress({ focus = null, win = null, now = 0, spent = 0, duration = 0 } = {}) {
+  const clamp = (x) => Math.max(0, Math.min(100, Math.round(Number(x) || 0)));
+  const hasWin = !!win && win.end > win.start;
+  const inWin = hasWin && win.start <= now && now < win.end;
+  const when = !hasWin ? '' : now < win.start ? `fuori fascia: è alle ${hm(win.start)}` : now >= win.end ? `fuori fascia: finiva alle ${hm(win.end)}` : `fino alle ${hm(win.end)}`;
+  if (focus && (focus.phase === 'work' || focus.phase === 'break') && focus.total > 0) {
+    const tot = Math.round(focus.total / 60000), left = Math.max(0, Math.ceil((focus.total - focus.elapsed) / 60000));
+    const unit = focus.paused ? 'in pausa' : focus.phase === 'break' ? `min di pausa su ${tot}` : `min su ${tot}`;
+    return { pct: clamp((focus.elapsed / focus.total) * 100), big: String(left), unit, when };
+  }
+  if (focus && focus.phase === 'done') return { pct: 100, big: '100%', unit: 'timer finito', when };
+  if (inWin) {
+    const pct = clamp(((now - win.start) / (win.end - win.start)) * 100);
+    return { pct, big: `${pct}%`, unit: 'del tempo previsto', when };
+  }
+  const d = Math.max(0, Number(duration) || 0), sp = Math.max(0, Number(spent) || 0);
+  const pct = d ? clamp((sp / d) * 100) : 0;
+  return { pct, big: `${pct}%`, unit: d ? `fatto, ${Math.round(Math.min(sp, d))} di ${d} min` : 'da iniziare', when };
+}

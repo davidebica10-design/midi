@@ -52,7 +52,7 @@ let ok = 0, ko = 0;
 const check = (cond, msg) => { if (cond) ok++; else { ko++; console.log('  FALLITO: ' + msg); } };
 const browser = await chromium.launch();
 
-async function apri(scheme, { reduced = false, width = 390, height = 844, touch = true, time = [8, 40], quiet = true } = {}) {
+async function apri(scheme, { reduced = false, width = 390, height = 844, touch = true, time = [8, 40], quiet = true, focus = null } = {}) {
   n = 0;
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: shotsDir ? 2 : 1, isMobile: touch, hasTouch: touch, serviceWorkers: 'block', colorScheme: scheme, reducedMotion: reduced ? 'reduce' : 'no-preference', locale: 'it-IT', timezoneId: TZ });
   const page = await ctx.newPage();
@@ -61,7 +61,8 @@ async function apri(scheme, { reduced = false, width = 390, height = 844, touch 
   page.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
   const fuori = [];
   await page.route((u) => new URL(u).hostname !== '127.0.0.1', (r) => { const u = r.request().url(); if (/^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(u)) return r.fulfill({ status: 200, contentType: 'text/css', body: '' }); fuori.push(u); r.abort(); });
-  const st = { schema: 5, onboarded: true, items: items(), projects, focus: null, stats: { createdAt: at(0) - 864e5 * 20, lastOpenAt: at(...time) - 6e4, backupShownOn: DAY, exportedEdits: 0, edits: 0 } };
+  const its = items();
+  const st = { schema: 5, onboarded: true, items: its, projects, focus: focus ? focus(its) : null, stats: { createdAt: at(0) - 864e5 * 20, lastOpenAt: at(...time) - 6e4, backupShownOn: DAY, exportedEdits: 0, edits: 0 } };
   await page.clock.install({ time: at(...time) });
   await page.addInitScript((x) => { try { localStorage.setItem('tempo.v1', JSON.stringify(x)); } catch {} }, st);
   await page.goto(url);
@@ -276,11 +277,21 @@ for (const scheme of ['dark', 'light']) {
   check(fine.live && fine.cur, `in corso (${scheme}): il box doveva diventare «dal vivo» con la pillola in corso`);
   check(fine.step === '6' && fine.gauge === '1', `in corso (${scheme}): la sequenza doveva finire con l'arco visibile (passo ${fine.step}, opacità ${fine.gauge})`);
   check(['-1', '0'].includes(passi[0]) && new Set(passi).size >= 5, `in corso (${scheme}): pochi passi visti (${passi.join(',')})`);
-  check(fine.pct === '20%' && /Call con Luana/.test(fine.label || ''), `in corso (${scheme}): arco e nome attesi (${fine.pct}, ${fine.label})`);
+  check(fine.pct === '22%' && /Call con Luana/.test(fine.label || ''), `in corso (${scheme}): l'arco doveva dire quanto è passato di «Call con Luana» (10 min di 45), non le carte di oggi (${fine.pct}, ${fine.label})`);
   // ridisegnare (un minuto dopo) non rigioca la sequenza
   await page.clock.runFor(61000); await quieta(page);
   check(await page.evaluate(() => document.querySelector('.day-box').dataset.step) === '6', `in corso (${scheme}): la sequenza si è rigiocata da sola`);
   check(errs.length === 0, `in corso (${scheme}): errori in console: ${errs.join(' | ')}`);
+  await ctx.close();
+}
+// un timer acceso su un'attività fuori dalla sua fascia: l'arco segue il timer di quell'attività
+{
+  const t0 = at(9, 10);
+  const { ctx, page, errs } = await apri('dark', { time: [9, 10], focus: (its) => { const it = its.find((x) => x.title === 'Mix e master'); return { itemId: it.id, title: it.title, theme: 'generic', mode: 'timer', phase: 'work', minutes: 60, startedAt: t0 - 15 * 60000, pausedAt: null, paused: 0, worked: 0, round: 1, createdAt: t0 - 16 * 60000 }; } });
+  const b = await page.evaluate(() => { const x = document.querySelector('.day-box'); return { live: x.classList.contains('live'), big: x.querySelector('.db-pct b')?.textContent, small: x.querySelector('.db-pct small')?.textContent, now: x.querySelector('.db-now')?.textContent, when: x.querySelector('.db-when')?.textContent || '', label: x.querySelector('.db-live')?.getAttribute('aria-label') }; });
+  if (shotsDir) await page.screenshot({ path: path.join(shotsDir, 'lavagna-timer-fuori-fascia.png') });
+  check(b.live && b.big === '45' && b.small === 'min su 60' && b.now === 'Mix e master' && /fuori fascia/.test(b.when), `timer fuori fascia: l'arco doveva seguire il timer di «Mix e master» (${JSON.stringify(b)})`);
+  check(errs.length === 0, `timer fuori fascia: errori in console: ${errs.join(' | ')}`);
   await ctx.close();
 }
 // il box cresce quando parte un'attività e le carte intorno si spostano per fargli spazio (Figma 56-5786)

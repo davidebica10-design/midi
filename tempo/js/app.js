@@ -12,7 +12,7 @@ import { goalFit, planSummary, horizonFor, trackLate } from './goals.js';
 import { validatePlan } from './templates.js';
 import { learnedObservations, learnedList, forgetLearned, updateDurations, dropRestDay } from './learn.js';
 import * as vm from './viewmodel.js';
-import { boardColor, cardSize, layoutBoard, dayBox, clampPan, gaugeSegments, decksOf, initials } from './board.js';
+import { boardColor, cardSize, layoutBoard, dayBox, clampPan, gaugeSegments, decksOf, initials, taskProgress } from './board.js';
 import { watchSquircles } from './squircle.js';
 import { plural, windowLabel, durLabel } from './format.js';
 import { runTurn, localParse, MODELS, claudeGoalPlan, withTimeout, askSystem, claudeAsk } from './ai.js';
@@ -939,7 +939,7 @@ function boardCardHtml(c, i, gone, rich, { next = false, live = null } = {}) {
   const waiting = inviteWaiting(c.itemId || c.id);
   const isLive = !!live && !done;
   const span = isEvent ? `${c.start}–${c.end}` : `${c.start} · ${durLabel(c.minutes)}`;
-  const sub = done ? `Fatto alle ${c.doneAt}` : isLive ? `In corso · fino alle ${live.until}` : waiting ? `${span} · in attesa` : span;
+  const sub = done ? `Fatto alle ${c.doneAt}` : isLive ? `In corso${live.prog.when ? ' · ' + live.prog.when : ''}` : waiting ? `${span} · in attesa` : span;
   const kind = isEvent ? (c.recurring ? 'Impegno ricorrente' : 'Impegno fisso') : 'Attività';
   const when = done ? `fatta alle ${c.doneAt}` : isEvent ? `dalle ${c.start} alle ${c.end}` : `alle ${c.start}, ${durLabel(c.minutes)}`;
   const name = `${kind}: ${c.title}, ${when}${isLive ? ', in corso' : ''}${waiting ? ', in attesa di risposta' : ''}${c.project ? ', ' + c.project.name : ''}`;
@@ -1014,12 +1014,13 @@ function tasksDone(v) {
 function dayBoxHtml(b, v, fresh, enter, live, next = null) {
   const pills = b.pills.map((p, j) => `<button type="button" class="db-pill${p.done ? ' done' : ''}${live && p.key === live.key ? ' cur' : ''}${fresh.has(p.key) ? ' new' : ''}" data-pill="${esc(p.key)}" style="--pc:${p.color};--j:${j}" aria-label="${esc(`${p.title}${p.done ? ', fatta' : ''}${live && p.key === live.key ? ', in corso' : ''}: mostrala sulla lavagna`)}"></button>`).join('');
   const what = b.total ? `${b.done} di ${b.total} fatte` : 'niente in programma';
-  const pct = b.total ? Math.round((b.done / b.total) * 100) : 0;
-  // con un'attività in corso il box diventa la sua «attività dal vivo»: la pillola scende, il box prende il colore, compare l'arco
+  // con un'attività in corso il box diventa la sua «attività dal vivo»: la pillola scende, il box prende il colore,
+  // compare l'arco con quanto è avanti quell'attività (il timer, o la sua fascia di oggi)
+  const p = live?.prog;
   const gauge = live ? `<div class="db-glow" aria-hidden="true"></div>
-    <div class="db-live" role="group" aria-label="${esc(`${pct}% delle carte di oggi fatte. In corso: ${live.title}, fino alle ${live.until}`)}">
-      <svg class="db-gauge" viewBox="0 0 200 140" aria-hidden="true">${gaugeSegments(pct).map((g) => `<path class="g-tr" d="${g.d}"/>${g.dFill ? `<path class="g-on" d="${g.dFill}"/>` : ''}`).join('')}</svg>
-      <div class="db-pct" aria-hidden="true"><b>${pct}%</b><small>carte di oggi</small><small class="db-now">${esc(live.title)} · fino alle ${esc(live.until)}</small></div>
+    <div class="db-live" role="group" aria-label="${esc(`In corso: ${live.title}${p.when ? ', ' + p.when : ''}. ${p.big} ${p.unit}`)}">
+      <svg class="db-gauge" viewBox="0 0 200 140" aria-hidden="true">${gaugeSegments(p.pct).map((g) => `<path class="g-tr" d="${g.d}"/>${g.dFill ? `<path class="g-on" d="${g.dFill}"/>` : ''}`).join('')}</svg>
+      <div class="db-pct" aria-hidden="true"><b>${esc(p.big)}</b><small>${esc(p.unit)}</small><small class="db-now">${esc(live.title)}</small>${p.when ? `<small class="db-now db-when">${esc(p.when)}</small>` : ''}</div>
     </div>` : '';
   return `<div class="dbx" data-k="boxw"><div class="day-box${b.pills.length > 8 ? ' many' : ''}${enter ? ' in' : ''}${live ? ' live' : ''}" data-k="box"${live ? ` style="--lc:${live.color}" data-step="${live.key === livePlayed ? liveStep : -1}"` : ''}>
     ${gauge}<button type="button" class="db-date" data-box="1" aria-label="${esc(`${b.n} ${b.month}, ${what}. Apri il calendario`)}"><b class="db-n">${b.n}</b><span class="db-m">${esc(b.month)}</span></button>
@@ -1028,13 +1029,33 @@ function dayBoxHtml(b, v, fresh, enter, live, next = null) {
   </div></div>`;
 }
 
-/** L'attività in corso per il box (solo oggi, non le pause): chiave, colore, titolo, fino a quando. */
+/**
+ * L'attività in corso per il box (solo oggi, non le pause): chiave, colore, titolo e quanto è avanti.
+ * Il timer acceso vince sul programma: se lavori a un'attività fuori dalla sua fascia, il box mostra quella.
+ */
 function liveOf(v) {
-  const b = v.isToday ? v.now?.block : null;
-  if (!b || b.kind === 'rest') return null;
-  const it = state.items.find((x) => x.id === (b.itemId || b.id));
+  if (!v.isToday) return null;
+  const f = state.focus;
+  const fIt = f?.itemId ? state.items.find((x) => x.id === f.itemId) : null;
+  const b = v.now?.block && v.now.block.kind !== 'rest' ? v.now.block : null;
+  if (!fIt && !b) return null;
+  const it = fIt || state.items.find((x) => x.id === (b.itemId || b.id));
+  const itemId = it?.id || b.itemId || b.id;
+  const n = nowMin();
+  // la fascia di oggi dell'attività: quella in corso, se no la prossima, se no l'ultima
+  const wins = it ? (plan[v.day]?.blocks || []).filter((x) => x.item?.id === it.id).sort((x, y) => x.start - y.start) : [];
+  const w = wins.find((x) => x.start <= n && n < x.end) || wins.find((x) => x.start > n) || wins[wins.length - 1] || null;
+  const card = v.cards.find((c) => (c.type === 'task' || c.type === 'event') && (c.itemId || c.id) === itemId);
+  const key = String(fIt ? card?.id || w?.id || itemId : b.id);
+  const title = fIt ? it.title : b.title;
   const pr = it?.project ? projectOf(state, it.project) : null;
-  return { key: String(b.id), itemId: it?.id || b.itemId || b.id, title: b.title, until: b.until, color: boardColor({ itemId: it?.id || b.id, id: b.id, title: b.title, color: it?.color || null, project: pr ? { color: pr.color } : null }).hex };
+  const fv = fIt ? focusView(f, Date.now()) : null;
+  const prog = taskProgress({
+    focus: fv ? { phase: f.phase, paused: !!f.pausedAt, elapsed: fv.elapsed, total: fv.total } : null,
+    win: w ? { start: w.start, end: w.end } : null, now: n, duration: it?.duration || 0,
+    spent: (it?.spent || 0) + (fIt && f.phase !== 'done' ? workedMin(f, Date.now()) : 0),
+  });
+  return { key, itemId, title, prog, color: boardColor({ itemId, id: key, title, color: it?.color || null, project: pr ? { color: pr.color } : null }).hex };
 }
 
 // la sequenza del box (box piccolo → frame 13 → 19): ogni passo è una classe; la si gioca una volta per attività in corso
