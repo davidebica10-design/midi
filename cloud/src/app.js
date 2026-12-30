@@ -137,7 +137,7 @@ export function createApp({ store, secret, origins = DEFAULT_ORIGINS, now = () =
     const r = await tell(cur.state, await tzOf(tok.uid), text, { ai: await aiOf(tok.uid), at: now(), fetchImpl });
     let rev = cur.rev;
     if (r.state) rev = (await writeState(tok.uid, cur.rev + 1, r.state)).rev;
-    return { reply: r.reply, understood: r.understood, applied: r.applied, confirm: r.confirm, rev };
+    return { reply: r.reply, understood: r.understood, applied: r.applied, confirm: r.confirm, ...(r.fit !== undefined ? { fit: r.fit } : {}), rev };
   }
 
   // ---- inviti diretti cifrati: chiavi pubbliche, contatti, casella

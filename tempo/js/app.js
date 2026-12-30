@@ -9,6 +9,7 @@ import { findContactCode } from './e2e.js';
 import { nowAdvice, briefing, pickObservations, answerObservation, contextReview, contextOps, markShown, closeObservation, backupDue as backupDueOf, noteOpen, welcomeArchive, sessionDoneNote } from './companion.js';
 import { understoodOf } from './parse.js';
 import { goalFit, planSummary, horizonFor, trackLate } from './goals.js';
+import { askFit, lateNote } from './fits.js';
 import { validatePlan } from './templates.js';
 import { learnedObservations, learnedList, forgetLearned, updateDurations, dropRestDay } from './learn.js';
 import * as vm from './viewmodel.js';
@@ -162,6 +163,14 @@ async function send(text) {
     addMsg({ role: 'user', text });
     const a = nowAdvice(state, plan, Date.now());
     addMsg({ role: 'assistant', text: a ? [a.title, a.why].filter(Boolean).join(' ') : 'Oggi è libero.' });
+    return;
+  }
+  // «ci sta un mix di 3 ore entro giovedì?»: lo calcola il piano, senza AI e senza cambiare niente
+  const fit = askFit(text, state, Date.now(), { day: selDay > today() ? selDay : null });
+  if (fit) {
+    $('#input').blur(); setComposing(false);
+    addMsg({ role: 'user', text });
+    addMsg({ role: 'assistant', text: fit.reply });
     return;
   }
   const prior = state.chat.slice();
@@ -418,6 +427,9 @@ function removeMsg(id) {
 }
 
 function finishChange({ text, draft, log, confirm, before, itemsBefore, understood = [] }) {
+  // una scadenza che con questa modifica non regge più: si dice sempre, chiunque abbia capito la frase
+  const late = lateNote(state, draft, Date.now());
+  if (late) text = `${text}\n${late}`;
   const after = planDays(draft, Date.now(), 7);
   const moved = diffPlans(before, after, itemsBefore, draft.items, today());
   // dove sono finite le attività nuove

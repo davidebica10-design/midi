@@ -134,6 +134,8 @@ export function parseDue(text, today) {
   if ((r = t.match(P[6]))) { const D = +r[1], M = MONTHS.indexOf(r[2]) + 1; return { due: iso(ahead(M, D), M, D), match: r[0] }; }
   if ((r = t.match(P[7]))) { const M = MONTHS.indexOf(r[1]) + 1; const Y = ahead(M, last(y, M)); return { due: iso(Y, M, last(Y, M)), match: r[0] }; }
   if ((r = t.match(P[8]))) { const w = wdOf(r[1]); const diff = ((w - weekday(today)) + 7) % 7 || 7; return { due: addDays(today, diff), match: r[0] }; }
+  // «entro domani»: è una scadenza, non il giorno in cui farla (con un orario, «entro domani alle 18», resta com'era)
+  if (!timeOf(t) && (r = t.match(/\bentro\s+(oggi|stasera|domani|dopodomani)(?![a-zà-ù])(?!\s+(?:sera|mattina|pomeriggio))/))) return { due: addDays(today, { domani: 1, dopodomani: 2 }[r[1]] || 0), match: r[0] };
   // «entro il 15»: il giorno del mese (questo, o il prossimo se è già passato)
   if ((r = t.match(/\b(?:entro|per|prima\s+del)\s+(?:il\s+)?(\d{1,2})(?!\s*(?:[:./]\d|ore\b|min|h\b|giorn|settiman|mes))/))) {
     const D = +r[1];

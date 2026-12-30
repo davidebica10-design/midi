@@ -6,6 +6,7 @@ import { nowAdvice } from '../../tempo/js/companion.js';
 import { localParse, understoodOf } from '../../tempo/js/parse.js';
 import { monthRecap, monthKeyOf, recapText } from '../../tempo/js/recap.js';
 import { runOpenTurn, ONLINE_PRESETS } from '../../tempo/js/ai-open.js';
+import { askFit, lateNote } from '../../tempo/js/fits.js';
 import { routeRequest } from '../../tempo/js/decide.js';
 
 /** Scostamento (ms) del fuso dell'utente rispetto a UTC in un certo istante. */
@@ -91,6 +92,9 @@ export async function tell(raw, tz, text, { ai = null, at = Date.now(), fetchImp
   const { now, localNow } = clockFor(tz, at);
   const clean = String(text || '').trim().slice(0, 500);
   if (!clean) return { state: null, reply: 'Non ho sentito niente.', understood: [], applied: false, confirm: false };
+  // «ci sta…?» è una domanda: la risposta la calcola il piano e non cambia niente
+  const fit = askFit(clean, state, localNow);
+  if (fit) return { state: null, reply: fit.reply, fit: fit.fit, understood: [], applied: false, confirm: false };
   const quick = localParse(clean, state, localNow);
   let out = { reply: quick.reply || '', ops: quick.ops || [], confirm: !!quick.confirm };
   if (ai?.key && routeRequest(clean, quick) !== 'base') {
@@ -112,7 +116,10 @@ export async function tell(raw, tz, text, { ai = null, at = Date.now(), fetchImp
   const understood = understoodOf(out.ops, state, today);
   if (!out.ops.length) return { state: null, reply: out.reply || 'Non ho capito.', understood: [], applied: false, confirm: false };
   if (out.confirm) return { state: null, reply: `${out.reply} È una modifica grande: confermala dall'app sul telefono.`.trim(), understood, applied: false, confirm: true };
+  const before = structuredClone(state);
   const res = applyOps(state, out.ops, localNow);
+  const late = lateNote(before, state, localNow);
+  if (late) out.reply = `${out.reply} ${late}`.trim();
   unshift(state, localNow, now);
   state.chat = [...(state.chat || []), { id: 'x' + Math.random().toString(36).slice(2, 8), role: 'user', text: clean, ts: now, via: 'cloud' },
     { id: 'x' + Math.random().toString(36).slice(2, 8), role: 'assistant', text: out.reply, ts: now, changes: res.log.slice(0, 12), applied: true, via: 'cloud' }].slice(-60);

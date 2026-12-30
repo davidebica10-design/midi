@@ -201,3 +201,51 @@ test('nowFor senza stato non esplode', () => {
   const r = nowFor({}, 'Europe/Rome', T0);
   assert.equal(typeof r.text, 'string');
 });
+
+// ---- «Ci sta?» da fuori
+const FIT_Q = 'ci sta un mix di 3 ore entro giovedì?';
+async function paired() {
+  const env = setup();
+  const { token } = (await env.call('POST', '/v1/signup', { body: { email: 'd@x.it', password: 'password-lunga', tz: 'Europe/Rome' } })).body;
+  await env.call('PUT', '/v1/state', { token, body: { rev: 0, state: epState() } });
+  const ext = (await env.call('POST', '/v1/tokens', { token, body: { name: 'Siri' } })).body;
+  return { ...env, token, ext };
+}
+
+test('POST /v1/tell «ci sta…?»: risponde con fit e non cambia né stato né revisione', async () => {
+  const { call, token, ext } = await paired();
+  const before = (await call('GET', '/v1/state', { token })).body;
+  const r = await call('POST', '/v1/tell', { token: ext.token, body: { text: FIT_Q } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.fit, 'yes');
+  assert.equal(r.body.applied, false);
+  assert.equal(r.body.confirm, false);
+  assert.equal(r.body.rev, 1);
+  assert.match(r.body.reply, /Non ho cambiato niente/);
+  assert.deepEqual((await call('GET', '/v1/state', { token })).body, before);
+});
+
+test('POST /v1/tell: domanda incompleta → fit null; frase normale → nessun campo fit', async () => {
+  const { call, ext } = await paired();
+  const q = await call('POST', '/v1/tell', { token: ext.token, body: { text: 'ci sta un mix?' } });
+  assert.equal(q.body.fit, null);
+  assert.ok('fit' in q.body);
+  const n = await call('POST', '/v1/tell', { token: ext.token, body: { text: 'domani alle 16 call con Marco' } });
+  assert.equal(n.body.applied, true);
+  assert.ok(!('fit' in n.body));
+});
+
+test('con la chiave AI la domanda «ci sta…?» non arriva al modello', async () => {
+  const fetchImpl = async () => assert.fail('il modello non va chiamato');
+  const r = await tell(epState(), 'Europe/Rome', 'secondo te ci sta un mix di 3 ore per la band con Marco entro giovedì sera, poi il resto lo decidi tu?', { ai: { key: 'AIza-test-key-123', preset: 'gemini' }, at: T0, fetchImpl });
+  assert.equal(r.state, null);
+  assert.equal(r.applied, false);
+  assert.ok('fit' in r);
+});
+
+test('un\'aggiunta da fuori che sfora la scadenza lo dice con «Attenzione»', async () => {
+  const r = await tell(epState(), 'Europe/Rome', 'devo finire il mix di 16 ore entro giovedì', { at: T0 });
+  assert.equal(r.applied, true);
+  assert.match(r.reply, /Attenzione: «.+» scade /);
+  assert.ok(r.state.chat.at(-1).text.includes('Attenzione'));
+});
