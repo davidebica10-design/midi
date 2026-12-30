@@ -85,7 +85,7 @@ export function createBoard(ctx) {
     }
     return h('section', { class: `zone z-${id}`, 'aria-label': label, dataset: { zone: id, ...(day ? { day } : {}), ...(pick ? { pick: 1 } : {}), ...(none ? { none: 1 } : {}) } },
       h('header', { class: 'zone-head' }, h('h2', {}, label), head),
-      list.length ? h('div', { class: 'tiles' }, list.map((k) => tile(k, c.get(k.id), id))) : h('p', { class: 'muted zone-empty' }, 'libero.'));
+      list.length ? h('div', { class: 'tiles' }, list.map((k) => tile(k, c.get(k.id), id))) : h('p', { class: 'muted zone-empty' }, S.now && day === today() ? 'nient’altro.' : 'libero.'));
   }
 
   function tile(k, r, zoneId) {
