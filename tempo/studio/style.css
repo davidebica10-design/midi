@@ -482,7 +482,7 @@ button.day:active { transform: scale(.94); }
 .track .track-head { height: auto; max-width: 100%; margin: 18px auto 8px; }
 .track .track-title { font: 700 26px/1.15 var(--display); letter-spacing: -.03em; white-space: normal; overflow-wrap: anywhere; }
 .track .track-meta { font-size: 12px; margin-top: 4px; }
-.release-chip { margin-top: 10px; gap: 6px; color: var(--muted); }
+.release-chip { margin-top: 10px; gap: 6px; color: #d6d6cf; }
 .release-chip.set { color: var(--text); border-color: var(--signal); }
 .variants { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .variant { display: grid; grid-template-columns: 36px 1fr; gap: 8px; align-items: center; }
