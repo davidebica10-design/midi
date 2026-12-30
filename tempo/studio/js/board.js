@@ -63,7 +63,21 @@ export function createBoard(ctx) {
     // sul computer due colonne ai lati del centro, sul telefono una sola fila in ordine di tempo
     if (wide.matches) main.append(h('div', { class: 'bd-l' }, zs[0], zs[5], zs[4]), h('div', { class: 'bd-r' }, zs[1], zs[2], zs[3]));
     else main.append(...zs.filter(Boolean));
+    const done = doneList(S.tasks);
+    if (done) main.append(h('div', { class: 'bd-done' }, done));
     return main;
+  }
+
+  /** Le cose fatte: chiuse, ma sempre lì da riaprire. */
+  let doneOpen = false;
+  function doneList(tasks) {
+    const all = tasks.filter((k) => k.done).sort((a, b) => (b.doneAt || b.at) - (a.doneAt || a.at));
+    if (!all.length) return null;
+    return h('details', { class: 'done', open: doneOpen, ontoggle: (e) => { doneOpen = e.target.open; } },
+      h('summary', {}, `fatte (${all.length})`),
+      h('ul', { class: 'rel-list' }, all.slice(0, 40).map((k) => h('li', { class: 'done-row' },
+        h('span', { class: 'rel-text' }, h('b', {}, k.what), h('span', { class: 'mono muted' }, [titleOf(k), k.doneAt ? dayName(dateKey(k.doneAt)) : null, k.spent >= 1 ? fmtMin(k.spent) : null].filter(Boolean).join(' · '))),
+        h('button', { class: 'btn', 'aria-label': `riapri ${k.what}`, onclick: () => { commit('riapri', () => toggleTask(S, k.id)); toast(`riaperta: ${k.what}.`, { undo: true }); } }, 'riapri')))));
   }
 
   function emptyBox() {
@@ -226,7 +240,12 @@ export function createBoard(ctx) {
       if (t !== dragging.target) { dragging.target?.classList.remove('hot'); t?.classList.add('hot'); dragging.target = t; }
       dragging.x = x; dragging.y = y;
     };
+    const up = (e) => { if (e.pointerId === pid) end(true); };
+    const cancel = (e) => { if (e.pointerId === pid) end(false); };
     const end = (ok) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
       clearTimeout(timer);
       armed = false;
       if (dragging?.el !== el) return;
@@ -256,19 +275,20 @@ export function createBoard(ctx) {
       moveTo(k.id, day, order);
     };
     el.addEventListener('pointerdown', (e) => {
-      if (e.button || e.target.closest('.check,.tile-ask')) return;
+      if (e.button || armed || dragging || e.target.closest('.check,.tile-ask')) return;
+      // si ascolta la finestra: una presa vicino al bordo, o un gesto veloce, non si perde
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', cancel);
       sx = e.clientX; sy = e.clientY; pid = e.pointerId; armed = true;
       if (e.pointerType !== 'mouse') timer = setTimeout(() => { if (armed) lift(); }, 260);
     });
     const move = (e) => {
       if (!armed || e.pointerId !== pid) return;
       const far = Math.hypot(e.clientX - sx, e.clientY - sy);
-      if (dragging?.el === el) { over(e.clientX, e.clientY); return; }
-      if (e.pointerType === 'mouse') { if (!e.buttons) { armed = false; return; } if (far > 6) { el.setPointerCapture(pid); lift(); over(e.clientX, e.clientY); } } else if (far > 9) { clearTimeout(timer); armed = false; }
+      if (dragging?.el === el) { if (e.pointerType === 'mouse' && !e.buttons) { end(false); return; } over(e.clientX, e.clientY); return; }
+      if (e.pointerType === 'mouse') { if (!e.buttons) { end(false); return; } if (far > 6) { lift(); over(e.clientX, e.clientY); } } else if (far > 9) { end(false); }
     };
-    el.addEventListener('pointermove', move);
-    el.addEventListener('pointerup', () => end(true));
-    el.addEventListener('pointercancel', () => end(false));
     el.addEventListener('touchmove', (e) => { if (dragging?.el === el) e.preventDefault(); }, { passive: false });
     el.addEventListener('contextmenu', (e) => { if (armed || dragging) e.preventDefault(); });
     el.addEventListener('dragstart', (e) => e.preventDefault());
@@ -301,12 +321,12 @@ export function createBoard(ctx) {
     const bt = b && S.tasks.find((k) => k.id === b.id);
     sheet(list.length === 1 ? 'una cosa non ci sta' : `${list.length} cose non ci stanno`, [
       b ? h('div', { class: 'advice' },
-        h('p', {}, `lo spostamento che aiuta di più: «${bt.what}» (${titleOf(bt)}) a ${dayName(b.due)}. ${b.fixed === b.total ? 'così ci sta tutto.' : `ne sistema ${b.fixed} su ${b.total}.`}`),
+        h('p', {}, `lo spostamento che aiuta di più: «${bt.what}» (${[titleOf(bt), artistOf(bt)].filter(Boolean).join(', ')}) da ${dayName(bt.due)} a ${dayName(b.due)}. ${b.fixed === b.total ? 'così ci sta tutto.' : `ne sistema ${b.fixed} su ${b.total}.`}`),
         h('button', { class: 'btn primary', onclick: () => { closeSheets(); moveTo(b.id, b.due); } }, `sposta a ${dayName(b.due)}`))
         : h('p', { class: 'muted' }, 'spostarne una sola non basta. togli qualcosa, accorcia una stima o libera delle ore.'),
       h('ul', { class: 'rel-list' }, list.map(({ task: k, r }) => h('li', {}, h('button', { class: 'rel-row', onclick: () => openTask({ id: k.id }) },
         h('span', { class: `shape sh-${k.kind} mid` }, cover(k.trackId)),
-        h('span', { class: 'rel-text' }, h('b', {}, k.what), h('span', { class: 'mono muted' }, `${titleOf(k)} · ${dayName(k.due)}`)),
+        h('span', { class: 'rel-text' }, h('b', {}, k.what), h('span', { class: 'mono muted' }, [titleOf(k), artistOf(k), k.due < today() ? `era per ${dayName(k.due)}` : dayName(k.due)].filter(Boolean).join(' · '))),
         h('span', { class: 'mono' }, verdictText(r)))))),
       h('button', { class: 'btn ghost wide', onclick: openHours }, 'correggi le ore libere')]);
   }
@@ -314,13 +334,18 @@ export function createBoard(ctx) {
   function openHours() {
     const draft = { week: [...S.hours.week], days: { ...S.hours.days } };
     let weekly = !S.hours.set;
+    let dirty = false;
     const t = today();
-    const days = Array.from({ length: 7 }, (_, i) => addDays(t, i));
+    const week = Array.from({ length: 7 }, (_, i) => addDays(t, i));
+    const extra = new Set(Object.keys(draft.days).filter((d) => d > week[6]));
+    const other = h('input', { class: 'field', type: 'date', min: t, 'aria-label': 'un altro giorno' });
+    const otherBox = h('label', { class: 'other-day' }, h('span', {}, 'un altro giorno'), other);
     const list = h('div', { class: 'hours' });
     const note = h('p', { class: 'muted small', 'aria-live': 'polite' });
     const mode = h('div', { class: 'chips' });
     const val = (d) => (weekly ? draft.week[dowOf(d)] : draft.days[d] ?? draft.week[dowOf(d)]);
     const put = (d, m) => {
+      dirty = true;
       const v = Math.min(DAY_MAX, Math.max(0, m));
       if (weekly) { draft.week[dowOf(d)] = v; for (const x of Object.keys(draft.days)) if (dowOf(x) === dowOf(d)) delete draft.days[x]; } else draft.days[d] = v;
     };
@@ -332,16 +357,26 @@ export function createBoard(ctx) {
     };
     const draw = () => {
       mode.replaceChildren(...[[true, 'ogni settimana'], [false, 'solo questi giorni']].map(([v, l]) => h('button', { type: 'button', class: `chip${weekly === v ? ' on' : ''}`, 'aria-pressed': String(weekly === v), onclick: () => { weekly = v; draw(); } }, l)));
-      list.replaceChildren(...days.map((d) => {
+      otherBox.hidden = weekly;
+      list.replaceChildren(...(weekly ? week : [...week, ...[...extra].sort()]).map((d) => {
         const out = h('output', {});
         const paint = () => { out.textContent = val(d) ? fmtMin(val(d)) : 'chiuso'; say(); };
-        const row = h('div', { class: 'hour-row' }, h('span', {}, weekly ? WD[dowOf(d)] : dayName(d)), stepper(out, () => { put(d, val(d) - 30); paint(); }, () => { put(d, val(d) + 30); paint(); }, `ore ${weekly ? WD[dowOf(d)] : dayName(d)}`));
+        const row = h('div', { class: 'hour-row', dataset: { d } }, h('span', {}, weekly ? WD[dowOf(d)] : dayName(d)), stepper(out, () => { put(d, val(d) - 30); paint(); }, () => { put(d, val(d) + 30); paint(); }, `ore ${weekly ? WD[dowOf(d)] : dayName(d)}`));
         paint();
         return row;
       }));
     };
     draw();
-    sheet('ore libere per la musica', [mode, list, note, h('button', { class: 'btn primary wide', onclick: () => {
+    other.addEventListener('change', () => {
+      const d = other.value;
+      if (!d || d < t) return;
+      if (!week.includes(d)) { extra.add(d); put(d, 0); }
+      other.value = '';
+      draw();
+      list.querySelector(`[data-d="${d}"]`)?.scrollIntoView({ block: 'nearest' });
+    });
+    const saveHours = () => {
+      dirty = false;
       commit('ore libere', () => {
         draft.week.forEach((m, i) => { if (m !== S.hours.week[i]) setHours(S, i, m); });
         S.hours.days = {};
@@ -350,7 +385,9 @@ export function createBoard(ctx) {
       });
       closeSheets();
       toast('ore salvate.', { undo: true });
-    } }, 'salva')]);
+    };
+    sheet('ore libere per la musica', [mode, list, otherBox, h('div', { class: 'taskacts' }, note, h('button', { class: 'btn primary wide', onclick: saveHours }, 'salva'))],
+      { dismissed: () => { if (dirty) toast('le ore nuove non sono salvate.', { actions: [['salva', saveHours]] }); } });
   }
 
   /** Aggiungi o cambia una cosa da fare: la risposta arriva mentre scegli il giorno. { id } per cambiare, { tid, what } per aggiungere. */
@@ -374,6 +411,7 @@ export function createBoard(ctx) {
     const short = h('p', { class: 'short', role: 'status' });
     const durBox = h('div', {}, h('p', { class: 'lab mono' }, 'quanto ci vuole'), stepper(dur, () => bump(-30), () => bump(30), 'tempo'), guess);
     const KEY = id || NEW;
+    let saved = false;
     const artist = () => (f.trackId === '+' ? na.value.trim() : trackOf(S, f.trackId)?.artist || '');
     const mine = () => isMine(S, f);
     const bump = (d) => { f.min = Math.min(6000, Math.max(15, f.min == null ? TYPICAL[f.kind] : f.min + d)); if (f.min === 45 && d > 0) f.min = 30; f.guess = false; touched.min = true; draw(); };
@@ -415,7 +453,7 @@ export function createBoard(ctx) {
       const alt = bad ? firstFit(S, { id: KEY, who: f.who, min: f.min }, now) : null;
       say.className = `answer${bad ? ' no' : ''}`;
       say.hidden = !r;
-      const line = !r ? '' : `${dayName(f.due)}: ${v === 'no' ? `no, ${verdictText(r)}` : g.length ? `sì, ma ${nameList(g)} ${push(g.length)}` : verdictText(r)}`;
+      const line = !r ? '' : `${f.due < t ? `era per ${dayName(f.due)}. oggi` : dayName(f.due)}: ${v === 'no' ? `no, ${verdictText(r)}` : g.length ? `sì, ma ${nameList(g)} ${push(g.length)}` : verdictText(r)}`;
       if (short.textContent !== line) short.textContent = line;
       if (r) {
         say.replaceChildren(h('span', {}, `fino a ${dayName(f.due)} hai ${fmtMin(r.free)} libere e ${fmtMin(r.load)} di lavoro, contando ciò che scade prima.`),
@@ -463,7 +501,7 @@ export function createBoard(ctx) {
       if (f.trackId === '+' && !nt.value.trim()) { nt.focus(); nt.classList.add('bad'); return false; }
       const now = Date.now();
       const before = check(S, now);
-      const patch = { what: old ? what.value : nameFrom(what.value), who: f.who, due, min: old || mine() ? f.min : null, guess: f.guess, kind: f.kind };
+      const patch = { what: old ? what.value : nameFrom(what.value, dueFrom(what.value, Date.now())), who: f.who, due, min: old || mine() ? f.min : null, guess: f.guess, kind: f.kind };
       const k = commit(old ? 'modifica' : 'cosa da fare', () => {
         const trackId = f.trackId === '+' ? addTrack(S, { title: nt.value, artist: na.value }).id : f.trackId;
         if (!old) return addTask(S, trackId, patch);
@@ -471,6 +509,7 @@ export function createBoard(ctx) {
         if (!mine() && S.now?.id === id) stopTask(S);
         return updateTask(S, id, patch);
       });
+      saved = true;
       closeSheets();
       if (quiet) return true;
       const after = check(S, now);
@@ -489,7 +528,8 @@ export function createBoard(ctx) {
       h('p', { class: 'lab mono' }, 'che lavoro è'), kinds,
       h('p', { class: 'lab mono' }, 'a chi tocca'), who, h('div', { class: 'taskacts' }, short, acts),
       old ? h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => { closeSheets(); go(`#/t/${old.trackId}`); } }, 'apri il brano'),
-        h('button', { type: 'button', class: 'btn danger', onclick: () => { commit('elimina', () => deleteTask(S, id)); closeSheets(); toast('tolta.', { undo: true }); } }, 'elimina')) : null)]);
+        h('button', { type: 'button', class: 'btn danger', onclick: () => { commit('elimina', () => deleteTask(S, id)); closeSheets(); toast('tolta.', { undo: true }); } }, 'elimina')) : null)],
+    { dismissed: () => { if (!old && !saved && what.value.trim()) toast('non aggiunta.', { actions: [['riprendi', () => openTask({ tid, what: what.value })]] }); } });
     hideToast();
     if (!old && seed) read(); else draw();
     if (f.due) requestAnimationFrame(() => days.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }));
@@ -539,5 +579,5 @@ export function createBoard(ctx) {
   setInterval(tick, 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 
-  return { view, openTask, capture, settle };
+  return { view, openTask, finish, doneList, capture, settle };
 }

@@ -59,9 +59,6 @@ export function dueFrom(text, at) {
   if (U(/\b(oggi|stasera|entro sera)\b/).test(t)) return day(0);
   if (U(/\bdopodomani\b/).test(t)) return day(2);
   if (U(/\bdomani\b/).test(t)) return day(1);
-  const w = t.match(U(/\b(luned[iì]|marted[iì]|mercoled[iì]|gioved[iì]|venerd[iì]|sabato|domenica)\b/));
-  if (w) { const diff = (WD[w[1]] - base.getDay() + 7) % 7 || 7; return day(diff); }
-  const d = t.match(/\b(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?\b(?!\s*(?:h|or[ae]|min\w*|db|khz|hz|lufs|bpm)\b)/);
   const mo = t.match(/(?<!\d)(\d{1,2})°?\s+(gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic)(?:naio|braio|zo|ile|gio|gno|lio|osto|tembre|obre|embre)?(?![\p{L}])/u);
   if (mo && +mo[1] >= 1 && +mo[1] <= 31) {
     const m = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'].indexOf(mo[2]);
@@ -69,6 +66,19 @@ export function dueFrom(text, at) {
     if (dt.getTime() < base.getTime() - 864e5) dt = new Date(base.getFullYear() + 1, m, +mo[1]);
     return dateKey(dt.getTime());
   }
+  const full = U(/\b(?:luned[iì]|marted[iì]|mercoled[iì]|gioved[iì]|venerd[iì]|sabato|domenica),?\s+\d{1,2}[/.]\d{1,2}\b/).test(t);
+  const w = t.match(U(/\b(luned[iì]|marted[iì]|mercoled[iì]|gioved[iì]|venerd[iì]|sabato|domenica)\b/));
+  if (w && !full) {
+    // «venerdì 8»: vale il numero, se quel giorno è davvero un venerdì. «venerdì 16 tracce» resta il prossimo venerdì
+    const n = +(t.slice(w.index).match(/^[^\p{L}]*\p{L}+,?\s+(\d{1,2})(?![\d.,:/]|\s*(?:h|or[ae]|min\p{L}*)(?!\p{L}))/u)?.[1] || 0);
+    for (let k = 0; n && k < 90; k++) {
+      const x = new Date(base.getFullYear(), base.getMonth(), base.getDate() + k);
+      if (x.getDate() === n && x.getDay() === WD[w[1]]) return day(k);
+    }
+    const diff = (WD[w[1]] - base.getDay() + 7) % 7 || 7;
+    return day(diff);
+  }
+  const d = t.match(/\b(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?\b(?!\s*(?:h|or[ae]|min\w*|db|khz|hz|lufs|bpm)\b)/);
   if (d && +d[2] >= 1 && +d[2] <= 12 && +d[1] >= 1 && +d[1] <= 31) {
     let y = d[3] ? +d[3] : base.getFullYear();
     if (y < 100) y += 2000;

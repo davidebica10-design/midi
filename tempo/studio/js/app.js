@@ -15,7 +15,7 @@ import { icon } from './icons.js';
 import { cover } from './covers.js';
 import { C, stageNum } from './copy.js';
 import { createBoard } from './board.js';
-import { fmtMin } from './plan.js';
+import { fmtMin, isMine } from './plan.js';
 
 const S = load();
 if (/[?&]demo\b/.test(location.search) && !S.tracks.length) Object.assign(S, demoState());
@@ -44,7 +44,11 @@ function route() {
   return m ? { name: m[1], arg: decodeURIComponent(m[2]) } : { name: 'oggi' };
 }
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const go = (hash) => { if (location.hash !== hash) location.hash = hash; else render(); };
+const go = (hash) => {
+  if (location.hash === hash) render();
+  else if (sheetState()) location.replace(hash); // il passo del foglio diventa quello della pagina
+  else location.hash = hash;
+};
 
 // da quale sezione sei entrato in un brano: «indietro» ti riporta lì
 let from = '#/brani';
@@ -241,8 +245,8 @@ function openDay(key) {
     out.length ? h('p', { class: 'lab mono' }, 'escono') : null,
     out.length ? h('ul', { class: 'rel-list' }, out.map((t) => relRow(t, () => { closeSheets(true); go(`#/t/${t.id}`); }, 'apri'))) : null,
     due.length ? h('p', { class: 'lab mono' }, 'scadenze') : null,
-    due.length ? h('ul', { class: 'tasks' }, due.map((k) => h('li', { class: 'task' },
-      h('span', { class: 'task-main' }, h('span', { class: 'task-who mono' }, '→ ', k.who === S.me.name && k.who ? 'tu' : k.who || '?', ' · ', trackOf(S, k.trackId)?.title || ''), h('span', { class: 'task-what' }, k.what))))) : null,
+    due.length ? h('ul', { class: 'tasks' }, due.map((k) => h('li', { class: 'task solo' },
+      h('button', { class: 'task-main', onclick: () => board.openTask({ id: k.id }), 'aria-label': `${k.what}. cambia` }, h('span', { class: 'task-who mono' }, '→ ', isMine(S, k) ? 'tu' : k.who, ' · ', trackOf(S, k.trackId)?.title || ''), h('span', { class: 'task-what' }, k.what))))) : null,
   ]);
 }
 
@@ -299,6 +303,7 @@ function trackView(t) {
         : h('p', { class: 'okline muted' }, h('span', { class: 'dot' }), last ? 'nessun ok' : 'vuoto'),
       st.ok && last && st.ok.version.id !== last.id ? h('p', { class: 'okline warn' }, h('span', { class: 'dot warn' }), `v${last.n} senza ok · `, h('button', { class: 'link', onclick: () => openAsk(t, last) }, 'chiedi ok')) : null,
       tasks.length ? h('ul', { class: 'tasks' }, tasks.map((k) => taskRow(k))) : h('p', { class: 'muted' }, C.nothingOpen),
+      board.doneList(S.tasks.filter((k) => k.trackId === t.id)),
       h('button', { class: 'link', onclick: () => board.openTask({ tid: t.id }) }, C.addTask),
     ]),
 
@@ -343,9 +348,9 @@ function block(n, label, kids) {
 function taskRow(k) {
   const late = k.due && k.due < dateKey(Date.now());
   return h('li', { class: 'task' },
-    h('button', { class: 'check', 'aria-label': `segna fatto: ${k.what}`, onclick: () => commit('fatto', () => toggleTask(S, k.id)) }),
+    h('button', { class: 'check', 'aria-label': `segna fatto: ${k.what}`, onclick: () => board.finish(k.id) }),
     h('button', { class: 'task-main', onclick: () => board.openTask({ id: k.id }), 'aria-label': `${k.what}. cambia` },
-      h('span', { class: 'task-who mono' }, '→ ', k.who === S.me.name && k.who ? 'tu' : k.who || '?', k.min ? ` · ${fmtMin(k.min)}` : ''),
+      h('span', { class: 'task-who mono' }, '→ ', isMine(S, k) ? 'tu' : k.who, k.min ? ` · ${fmtMin(k.min)}` : ''),
       h('span', { class: 'task-what' }, k.what)),
     k.due ? h('span', { class: `task-due mono${late ? ' late' : ''}` }, fmtDue(k.due)) : null);
 }
@@ -918,8 +923,19 @@ function iconBtn(name, label, onclick, extra = '') {
   return h('button', { class: `icon-btn ${extra}`, 'aria-label': label, title: label, onclick }, icon(name, extra === 'small' ? 16 : 18));
 }
 
-function sheet(title, kids) {
+// un foglio aperto è un passo nella cronologia: «indietro» chiude il foglio, non la pagina
+const sheetState = () => { try { return !!history.state?.sheet; } catch { return false; } };
+window.addEventListener('popstate', () => { if (!sheetState() && $sheets.children.length) closeSheets(); });
+if (sheetState()) history.replaceState(null, '');
+function dropSheetState() { if (sheetState() && !document.body.classList.contains('sheet-open')) history.back(); }
+
+let onDismiss = null;
+/** `dismissed`: cosa fare se il foglio si chiude senza salvare (X, fuori, Esc, indietro). */
+function sheet(title, kids, { dismissed = null } = {}) {
+  onDismiss = null;
   closeSheets(true);
+  onDismiss = dismissed;
+  if (!sheetState()) try { history.pushState({ sheet: 1 }, ''); } catch { /* cornice senza cronologia */ }
   const panel = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
     h('div', { class: 'sheet-head' }, h('h2', { class: 'sheet-title' }, title), iconBtn('x', 'chiudi', closeSheets)),
     h('div', { class: 'sheet-body' }, kids));
@@ -932,9 +948,13 @@ function sheet(title, kids) {
 // uscita più corta e piccola dell'entrata; istantanea quando un foglio ne sostituisce un altro
 function closeSheets(instant = false) {
   document.body.classList.remove('sheet-open');
+  const left = onDismiss;
+  onDismiss = null;
+  if (left) left();
+  setTimeout(dropSheetState, 0);
   const wraps = [...$sheets.children];
   if (!wraps.length) return;
-  if (instant || matchMedia('(prefers-reduced-motion: reduce)').matches) { $sheets.replaceChildren(); return; }
+  if (instant === true || matchMedia('(prefers-reduced-motion: reduce)').matches) { $sheets.replaceChildren(); return; }
   wraps.forEach((w) => { w.classList.remove('in'); w.classList.add('out'); });
   setTimeout(() => wraps.forEach((w) => w.remove()), 220);
 }

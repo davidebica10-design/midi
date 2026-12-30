@@ -44,15 +44,18 @@ export function minutesFrom(text) {
 }
 
 /** «mix vetro 3 ore entro venerdì» → «mix vetro»: durata e data hanno il loro posto, nel nome mentirebbero appena le sposti. */
-export function nameFrom(text) {
-  const src = String(text || '');
+export function nameFrom(text, due = null) {
+  const dow = '(luned[iì]|marted[iì]|mercoled[iì]|gioved[iì]|venerd[iì]|sabato|domenica)';
+  const num = due ? String(+due.slice(8)) : null;
+  // il numero e la data attaccati al giorno («venerdì 8 gennaio») se ne vanno con lui
+  const src = String(text || '').replace(new RegExp(`${dow},?\\s+(?=\\d{1,2}(?:[/.]\\d|\\s+(?:gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic)))`, 'giu'), 'il ').replace(num ? new RegExp(`${dow},?\\s+0?${num}(?![\\d.,:/])`, 'giu') : /$^/, '$1');
   const n = "(?:\\d{1,2}(?:[.,]\\d)?|un['’]?|una|due|tre|quattro|cinque|sei|sette|otto)";
   const day = '(?:oggi|stasera|domani|dopodomani|luned[iì]|marted[iì]|mercoled[iì]|gioved[iì]|venerd[iì]|sabato|domenica|(?<=(?:entro|per|il)\\s+)\\d{1,2}[/.]\\d{1,2}(?:[/.]\\d{2,4})?|\\d{1,2}\\s+(?:gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic)\\p{L}*|fine settimana|weekend)';
   const out = src
     .replace(new RegExp(`(?<![\\p{L}\\d.,/])(?:in\\s+|circa\\s+)?(?:${n}\\s*(?:h|or[ae])(?:\\s*\\d{2}(?!\\d))?(?:\\s*e\\s*mezz[ao])?|mezz['’]?\\s?ora|\\d{1,3}\\s*(?:minut[oi]|min))(?![\\p{L}\\d])`, 'giu'), ' ')
     .replace(new RegExp(`(?<![\\p{L}\\d.,/])(?:(?:entro|per)\\s+)?(?:(?:il|la|sera)\\s+)?${day}(?![\\p{L}\\d])`, 'giu'), ' ')
     .replace(/\s+/g, ' ').replace(/\s+([,.;:])/g, '$1').replace(/^[\s,.;:]+|[\s,;:]+$/g, '').replace(/\s+(?:entro|per|il)$/i, '').trim();
-  return /\p{L}/u.test(out) ? out : src.trim();
+  return /\p{L}/u.test(out) ? out : String(text || '').trim();
 }
 
 /** 180 → «3 h», 90 → «1 h 30», 20 → «20 min» */

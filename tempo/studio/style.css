@@ -754,4 +754,14 @@ body.dragging-task { cursor: grabbing; } body.dragging-task .tabbar, body.draggi
   .zone:not(.z-oggi, .z-domani) .tile-foot { padding-top: 4px; } .zone:not(.z-oggi, .z-domani) .tile-foot:empty { display: none; }
   .zone:not(.z-oggi, .z-domani) .tile-check { top: 50%; right: 18px; translate: 0 -50%; } .zone:not(.z-oggi, .z-domani) .tile-ask { top: 50%; translate: 0 -50%; }
 }
+/* cose fatte */
+.done summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: #a9aaa3; text-decoration: underline; text-underline-offset: 4px; }
+.done-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); } .done-row .rel-text { flex: 1; min-width: 0; } .done-row b { text-decoration: line-through; text-decoration-color: #77786f; }
+@media (min-width: 1000px) { .bd-done { grid-column: 1 / -1; max-width: 640px; width: 100%; margin: 0 auto; } }
+.task.solo { grid-template-columns: 1fr; }
+.other-day { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .other-day[hidden] { display: none; } .other-day .field { width: 180px; }
+.taskacts .small { margin: 0 0 10px; }
+/* contrasto: la voce attiva si riconosce da pastiglia e icona, il testo resta chiaro */
+.tab.on, .view > .block > .label, .label { color: var(--text); }
+.slot:focus-visible, .pill-no:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
 @media (prefers-contrast: more) { :root { --muted: #c9cac3; --line2: #8b8c86; } }

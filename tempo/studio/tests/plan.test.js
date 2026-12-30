@@ -181,3 +181,30 @@ test('il nome non tiene data e durata', () => {
   assert.equal(nameFrom('consegna 16 tracce'), 'consegna 16 tracce');
   assert.equal(nameFrom('entro domani'), 'entro domani');
 });
+
+test('il numero dopo il giorno della settimana vince, se la data esiste', () => {
+  const d = (x) => dueFrom(x, at(10));
+  assert.equal(d('mix entro venerdì 8 gennaio'), D(8));
+  assert.equal(d('mix entro venerdì 8'), D(8));
+  assert.equal(d('voci martedì 12'), D(12));
+  assert.equal(d('voci venerdì 8/1'), D(8));
+  assert.equal(d('mix venerdì'), D(1));
+  assert.equal(d('consegna venerdì 16 tracce'), D(1));
+  assert.equal(d('mix venerdì 8 ore'), D(1));
+  assert.equal(d('mix venerdì alle 9.10'), D(1));
+  const n = (x) => nameFrom(x, d(x));
+  assert.equal(n('mix entro venerdì 8 gennaio'), 'mix');
+  assert.equal(n('mix 3 ore entro venerdì 8'), 'mix');
+  assert.equal(n('voci, venerdì 8/1'), 'voci');
+  assert.equal(n('consegna venerdì 16 tracce'), 'consegna 16 tracce');
+});
+
+test('fatto si riapre, anche dopo aver salvato', () => {
+  const { s, t } = base();
+  const a = put(s, t, 'a', 60, D(4));
+  toggleTask(s, a.id, at(11));
+  const r = sanitizeState(JSON.parse(JSON.stringify(s)));
+  assert.equal(r.tasks[0].doneAt, at(11));
+  toggleTask(r, a.id, at(12));
+  assert.equal(r.tasks[0].done, false); assert.equal(r.tasks[0].doneAt, null); assert.equal(r.tasks[0].due, D(4));
+});

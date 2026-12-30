@@ -17,7 +17,7 @@ export function emptyState() {
     tracks: [],    // { id, title, artist, stage, createdAt, sharedAt, release (YYYY-MM-DD|null), finalId (versione definitiva|null) }
     versions: [],  // { id, trackId, n, label, fileName, size, duration, hash, peaks, blobId, addedAt }
     approvals: [], // { id, trackId, versionId, hash, by, at, source, text }
-    tasks: [],     // { id, trackId, who, what, due, done, at, source, kind, min (stima in minuti|null), guess (stima dell'app), spent (minuti fatti), ord }
+    tasks: [],     // { id, trackId, who, what, due, done, at, source, doneAt (quando l'hai segnata), kind, min (stima in minuti|null), guess (stima dell'app), spent (minuti fatti), ord }
     log: [],       // { id, trackId, at, kind, who, text }
     hours: { week: [0, 240, 240, 240, 240, 240, 0], days: {}, set: false }, // minuti liberi: da domenica, eccezioni per giorno, confermate da te
     work: { day: '', min: 0 }, // minuti lavorati oggi
@@ -76,7 +76,7 @@ export function sanitizeState(raw) {
   // la definitiva deve essere una variante dello stesso brano
   for (const t of s.tracks) if (t.finalId && !s.versions.some((v) => v.id === t.finalId && v.trackId === t.id)) t.finalId = null;
   s.approvals = withId(s.approvals).filter((a) => vids.has(a.versionId)).map((a) => ({ id: a.id, trackId: a.trackId, versionId: a.versionId, hash: str(a.hash, 64), by: str(a.by, 40), at: time(a.at, Date.now()), source: ['link', 'chat', 'mano', 'ai'].includes(a.source) ? a.source : 'mano', text: str(a.text, 300) }));
-  s.tasks = withId(s.tasks).filter((t) => tids.has(t.trackId)).map((t) => ({ id: t.id, trackId: t.trackId, who: str(t.who, 40), what: str(t.what, 140), due: date(t.due), done: !!t.done, at: time(t.at, Date.now()), source: str(t.source, 10),
+  s.tasks = withId(s.tasks).filter((t) => tids.has(t.trackId)).map((t) => ({ id: t.id, trackId: t.trackId, who: str(t.who, 40), what: str(t.what, 140), due: date(t.due), done: !!t.done, doneAt: t.done && Number.isFinite(+t.doneAt) ? +t.doneAt : null, at: time(t.at, Date.now()), source: str(t.source, 10),
     kind: KINDS.includes(t.kind) ? t.kind : kindOf(t.what), min: minutes(t.min), guess: !!t.guess, spent: num(t.spent, 0, 60000), ord: num(t.ord, -1e6, 1e6),
   }));
   s.hours = sanitizeHours(s.hours);
@@ -312,6 +312,7 @@ export function toggleTask(s, id, now = Date.now()) {
   if (!t) return;
   if (s.now?.id === id) stopTask(s, now);
   t.done = !t.done;
+  t.doneAt = t.done ? now : null;
   addLog(s, t.trackId, 'fatto', s.me.name, `${t.done ? 'fatto' : 'riaperto'}: ${t.who ? t.who + ' · ' : ''}${t.what}`);
 }
 
