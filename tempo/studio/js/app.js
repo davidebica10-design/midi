@@ -11,6 +11,7 @@ import { putAudio, deleteAudio, clearAudio, audioUrl, analyze, persistStorage } 
 import { parseChat, participants, extract, readChatFile, sampleChat } from './chat.js';
 import { aiExtract, aiReady, PRESETS } from './ai.js';
 import { encodeAsk, decodeAsk, askLink, askText, replyText, waLink, safeUrl, encodeSnap, decodeSnap, snapLink, snapText } from './share.js';
+import { watchSquircles } from '../../js/squircle.js';
 import { icon } from './icons.js';
 import { cover } from './covers.js';
 import { C, stageNum } from './copy.js';
@@ -40,8 +41,11 @@ function commit(label, fn) {
 function route() {
   if (/^#\/cal\/?$/.test(location.hash)) return { name: 'cal' };
   if (/^#\/brani\/?$/.test(location.hash)) return { name: 'lib' };
+  if (/^#\/(settimana|persone)\/?$/.test(location.hash)) return { name: location.hash.match(/\w+/)[0], board: true };
+  const p = location.hash.match(/^#\/persone\/(.+)$/);
+  if (p) { try { return { name: 'persona', arg: decodeURIComponent(p[1]), board: true }; } catch { return { name: 'persone', board: true }; } }
   const m = location.hash.match(/^#\/(t|ok|s)\/(.+)$/);
-  return m ? { name: m[1], arg: decodeURIComponent(m[2]) } : { name: 'oggi' };
+  return m ? { name: m[1], arg: decodeURIComponent(m[2]) } : { name: 'oggi', board: true };
 }
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const go = (hash) => {
@@ -57,14 +61,14 @@ let board = null;
 
 function render() {
   const r = route();
-  if (r.name === 'oggi') from = '#/';
+  if (r.board) from = location.hash || '#/';
   if (r.name === 'lib') from = '#/brani';
   if (r.name === 'cal') from = '#/cal';
   // stessa vista: niente animazione d'entrata, si vede solo ciò che è cambiato
   document.body.classList.toggle('still', shown === location.hash);
   shown = location.hash;
   board.capture();
-  document.body.dataset.route = r.name;
+  document.body.dataset.route = r.board ? 'oggi' : r.name;
   $app.replaceChildren();
   if (dataTooNew()) $app.append(h('div', { class: 'alert', role: 'alert' }, C.tooNew));
   else if (saveFailed()) $app.append(h('div', { class: 'alert', role: 'alert' }, C.saveFail));
@@ -74,7 +78,7 @@ function render() {
   else if (r.name === 's') $app.append(snapView(r.arg));
   else if (r.name === 'cal') $app.append(calendarView(), tabbar('cal'));
   else if (r.name === 'lib') $app.append(...homeView(), tabbar('lib'));
-  else $app.append(board.view(), tabbar('oggi'));
+  else $app.append(board.view(r), tabbar('oggi'));
   renderPlayer();
   board.settle();
 }
@@ -178,9 +182,9 @@ const topbarR = (kid) => h('header', { class: 'topbar-r' }, kid);
 function tabbar(active) {
   const tab = (key, hash, ic, label) => h('a', { class: `tab${active === key ? ' on' : ''}`, href: hash, 'aria-current': active === key ? 'page' : null, 'aria-label': label, title: label }, icon(active === key ? `${ic}Fill` : ic, 24), h('span', {}, label));
   return h('nav', { class: 'tabbar', 'aria-label': 'sezioni' },
-    h('div', { class: 'tabs glass' }, tab('oggi', '#/', 'board', C.today), tab('lib', '#/brani', 'card', C.library), tab('cal', '#/cal', 'grid', C.calendar)),
+    h('div', { class: 'tabs glass' }, tab('oggi', '#/', 'board', 'board'), tab('lib', '#/brani', 'card', C.library), tab('cal', '#/cal', 'grid', C.calendar)),
     h('button', { class: 'tab-add glass', onclick: active === 'oggi' ? () => board.openTask({}) : openNewTrack, 'aria-label': active === 'oggi' ? C.promise : C.newTrack, title: active === 'oggi' ? C.promise : C.newTrack },
-      h('img', { src: 'icons/figma/croce.svg', width: 24, height: 24, alt: '' })));
+      icon('plus', 26)));
 }
 
 // ---------------------------------------------------------------- calendario delle uscite
@@ -986,7 +990,8 @@ async function copy(text, done) {
 }
 
 // ---------------------------------------------------------------- avvio
-board = createBoard({ S, commit, sheet, closeSheets, toast, hideToast, go, render, loadDemo });
+watchSquircles($app, '.skin');
+board = createBoard({ S, commit, sheet, closeSheets, toast, hideToast, go, render, loadDemo, openSettings });
 render();
 persistStorage(); // l'audio sta solo qui: chiedi di non sfrattarlo
 

@@ -5,7 +5,7 @@ import { HEX, matches } from './hash.js';
 import { KINDS, DAY_MAX, kindOf } from './plan.js';
 
 const KEY = 'tempo.studio.v1';
-export const SCHEMA = 3;
+export const SCHEMA = 4;
 
 export const STAGES = ['idea', 'beat', 'take', 'mix', 'master', 'uscita'];
 
@@ -18,6 +18,7 @@ export function emptyState() {
     versions: [],  // { id, trackId, n, label, fileName, size, duration, hash, peaks, blobId, addedAt }
     approvals: [], // { id, trackId, versionId, hash, by, at, source, text }
     tasks: [],     // { id, trackId, who, what, due, done, at, source, doneAt (quando l'hai segnata), kind, min (stima in minuti|null), guess (stima dell'app), spent (minuti fatti), ord }
+    msgs: [],      // { id, who, text, at, trackId|null, state: 'new' | 'done', taskId|null }: ciò che ti hanno scritto e hai incollato
     log: [],       // { id, trackId, at, kind, who, text }
     hours: { week: [0, 240, 240, 240, 240, 240, 0], days: {}, set: false }, // minuti liberi: da domenica, eccezioni per giorno, confermate da te
     work: { day: '', min: 0 }, // minuti lavorati oggi
@@ -29,7 +30,9 @@ export function emptyState() {
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const sid = (v) => (typeof v === 'string' && SAFE_ID.test(v) ? v : null);
-const str = (v, max = 120) => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b-\u001f]/g, '').slice(0, max) : v == null ? '' : String(v).slice(0, max));
+// mezza emoji (tagliata a metà, o arrivata rotta) farebbe fallire i link: si toglie
+const whole = (t) => t.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+const str = (v, max = 120) => (typeof v === 'string' ? whole(v.replace(/[\u0000-\u0008\u000b-\u001f]/g, '').slice(0, max)) : v == null ? '' : whole(String(v).slice(0, max)));
 const num = (v, lo, hi, d = 0) => (Number.isFinite(+v) && v !== null && v !== '' ? Math.min(hi, Math.max(lo, +v)) : d);
 const arr = (v) => (Array.isArray(v) ? v : []);
 const date = (v) => (typeof v === 'string' && DATE.test(v) ? v : null);
@@ -37,7 +40,7 @@ const date = (v) => (typeof v === 'string' && DATE.test(v) ? v : null);
 const minutes = (v) => (v == null || v === '' || !Number.isFinite(+v) || +v <= 0 ? null : Math.round(num(v, 5, 6000)));
 const time = (v, d) => num(v, 0, 8.64e15, d);
 
-/** Porta uno stato vecchio alla forma attuale. v1 → v2: data di uscita, variante definitiva, nome della variante. v2 → v3: stima e tempo delle cose da fare, ore libere, cosa in corso. */
+/** Porta uno stato vecchio alla forma attuale. v1 → v2: data di uscita, variante definitiva, nome della variante. v2 → v3: stima e tempo delle cose da fare, ore libere, cosa in corso. v3 → v4: messaggi. */
 export function migrate(raw) {
   const r = raw && typeof raw === 'object' ? { ...raw } : {};
   const from = Number.isInteger(r.schema) ? r.schema : 1;
@@ -48,6 +51,7 @@ export function migrate(raw) {
   if (from < 3) {
     r.tasks = arr(r.tasks).map((k) => (k && typeof k === 'object' ? { min: null, guess: false, spent: 0, ord: 0, kind: kindOf(k.what), ...k } : k));
   }
+  if (from < 4) r.msgs = arr(r.msgs);
   r.schema = SCHEMA;
   return r;
 }
@@ -79,6 +83,8 @@ export function sanitizeState(raw) {
   s.tasks = withId(s.tasks).filter((t) => tids.has(t.trackId)).map((t) => ({ id: t.id, trackId: t.trackId, who: str(t.who, 40), what: str(t.what, 140), due: date(t.due), done: !!t.done, doneAt: t.done && Number.isFinite(+t.doneAt) ? +t.doneAt : null, at: time(t.at, Date.now()), source: str(t.source, 10),
     kind: KINDS.includes(t.kind) ? t.kind : kindOf(t.what), min: minutes(t.min), guess: !!t.guess, spent: num(t.spent, 0, 60000), ord: num(t.ord, -1e6, 1e6),
   }));
+  const kids = new Set(s.tasks.map((k) => k.id));
+  s.msgs = withId(s.msgs).filter((m) => typeof m.text === 'string' && m.text.trim()).slice(-300).map((m) => ({ id: m.id, who: str(m.who, 40).trim(), text: str(m.text, 1000), at: time(m.at, Date.now()), trackId: tids.has(m.trackId) ? m.trackId : null, state: m.state === 'done' ? 'done' : 'new', taskId: kids.has(m.taskId) ? m.taskId : null }));
   s.hours = sanitizeHours(s.hours);
   s.work = { day: date(s.work?.day) || '', min: num(s.work?.min, 0, 1440) };
   s.now = s.now && typeof s.now === 'object' && s.tasks.some((k) => k.id === s.now.id && !k.done) && Number.isFinite(+s.now.since) ? { id: s.now.id, since: time(s.now.since, Date.now()) } : null;
@@ -198,6 +204,7 @@ export function deleteTrack(s, id) {
   s.approvals = s.approvals.filter((a) => a.trackId !== id);
   s.tasks = s.tasks.filter((t) => t.trackId !== id);
   if (s.now && !s.tasks.some((k) => k.id === s.now.id)) s.now = null;
+  for (const m of s.msgs) { if (m.trackId === id) m.trackId = null; if (m.taskId && !s.tasks.some((k) => k.id === m.taskId)) m.taskId = null; }
   s.log = s.log.filter((l) => l.trackId !== id);
   return blobs;
 }
@@ -267,7 +274,28 @@ export function deleteTask(s, id) {
   if (!k) return;
   if (s.now?.id === id) s.now = null;
   s.tasks = s.tasks.filter((x) => x !== k);
+  for (const m of s.msgs) if (m.taskId === id) m.taskId = null;
   addLog(s, k.trackId, 'compito', s.me.name, `tolto: ${k.what}`);
+}
+
+// ---- messaggi: quello che ti scrivono, finché non diventa un impegno
+/** Aggiunge i messaggi incollati, saltando quelli che ci sono già. Restituisce i nuovi. */
+export function addMsgs(s, list) {
+  const out = [];
+  for (const m of arr(list)) {
+    const n = { id: uid(), who: str(m.who, 40).trim(), text: str(m.text, 1000).trim(), at: time(m.at, Date.now()), trackId: trackOf(s, m.trackId) ? m.trackId : null, state: 'new', taskId: null };
+    if (!n.text || s.msgs.some((x) => x.text === n.text && x.who.toLowerCase() === n.who.toLowerCase() && (x.state === 'new' || x.at === n.at))) continue;
+    s.msgs.push(n);
+    out.push(n);
+  }
+  s.msgs = s.msgs.slice(-300);
+  return out;
+}
+/** Il messaggio ha avuto risposta: è diventato la cosa `taskId`, oppure non era un impegno. */
+export function closeMsg(s, id, taskId = null) {
+  const m = s.msgs.find((x) => x.id === id);
+  if (m) { m.state = 'done'; m.taskId = taskId; }
+  return m || null;
 }
 
 // ---- ciò che stai facendo: una cosa sola alla volta
@@ -530,6 +558,7 @@ export function demoState(now = Date.now()) {
     { id: 'dt5', trackId: 'demo1', who: 'davide', what: 'master per l’uscita', due: k(12), done: false, at: now - 1 * D, source: 'mano', kind: 'master', min: 120 },
     { id: 'dt3', trackId: 'demo2', who: 'sara', what: 'mandare il topline del ritornello', due: k(2), done: false, at: now - 2 * D, source: 'chat' },
   ];
+  s.msgs = [{ id: 'dm1', who: 'sara', text: 'ciao! riesci a mandarmi il mix di vetro entro domani? lo devo far sentire in radio', at: now - 2 * H, trackId: 'demo2', state: 'new', taskId: null }];
   s.log = [
     { id: 'dl1', trackId: 'demo1', at: now - 12 * D, kind: 'brano', who: 'davide', text: 'brano creato' },
     { id: 'dl2', trackId: 'demo1', at: now - 10 * D, kind: 'versione', who: 'davide', text: 'v1 caricata · ortigia_demo.wav' },

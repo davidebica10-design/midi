@@ -24,6 +24,17 @@ const P = {
   boardFill: '<g fill="currentColor" stroke="none"><rect x="7" y="7" width="10" height="10" rx="3.2"/><circle cx="4.4" cy="4.8" r="2.1"/><circle cx="19.6" cy="4.8" r="2.1"/><circle cx="4.4" cy="19.2" r="2.1"/><circle cx="19.6" cy="19.2" r="2.1"/></g>',
   grid: '<rect x="4.5" y="4.5" width="6.2" height="6.2" rx="1.8"/><rect x="13.3" y="4.5" width="6.2" height="6.2" rx="1.8"/><rect x="4.5" y="13.3" width="6.2" height="6.2" rx="1.8"/><rect x="13.3" y="13.3" width="6.2" height="6.2" rx="1.8"/>',
   gridFill: '<g fill="currentColor" stroke="none"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></g>',
+  beat: '<rect x="4" y="4" width="7" height="7" rx="2.4" fill="currentColor" stroke="none"/><rect x="13" y="4" width="7" height="7" rx="2.4" fill="currentColor" stroke="none" opacity=".55"/><rect x="4" y="13" width="7" height="7" rx="2.4" fill="currentColor" stroke="none" opacity=".55"/><rect x="13" y="13" width="7" height="7" rx="2.4" fill="currentColor" stroke="none"/>',
+  voci: '<rect x="8.6" y="2.5" width="6.8" height="12" rx="3.4" fill="currentColor" stroke="none"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5V22"/>',
+  mix: '<path d="M6 3.5v17M12 3.5v17M18 3.5v17" opacity=".6"/><g fill="currentColor" stroke="none"><rect x="3.4" y="12.5" width="5.2" height="4.4" rx="1.6"/><rect x="9.4" y="6" width="5.2" height="4.4" rx="1.6"/><rect x="15.4" y="10" width="5.2" height="4.4" rx="1.6"/></g>',
+  master: '<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none" opacity=".55"/><circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="9"/>',
+  consegna: '<path d="M21.5 3 2.8 10.2l6.4 2.5L19 5.8l-7.2 8 .2 6.4 3-3.9 3.6 2.4z" fill="currentColor" stroke="none"/>',
+  altro: '<path d="M12 2.8c.9 5.4 3.8 8.3 9.2 9.2-5.4.9-8.3 3.8-9.2 9.2-.9-5.4-3.8-8.3-9.2-9.2 5.4-.9 8.3-3.8 9.2-9.2z" fill="currentColor" stroke="none"/>',
+  open: '<path d="M7.5 16.5l9-9M9 7.5h7.5V15"/>',
+  down: '<path d="M6.5 9.5l5.5 5.5 5.5-5.5"/>',
+  target: '<circle cx="12" cy="12" r="6.5"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/>',
+  paste: '<rect x="5" y="4.5" width="14" height="16" rx="3"/><path d="M9 4.5a3 3 0 0 1 6 0M9 11h6M9 15h4"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>',
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
 };
 

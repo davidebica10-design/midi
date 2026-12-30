@@ -47,6 +47,11 @@ const NEG = U(/\b(non|no|mica|manco)\b[^.!?\n]{0,25}\b(va bene|approv|mi piace|m
 const APPROVE = U(/\b(approv(o|ato|ata|iamo)|va bene così|ok così|okay così|perfett[oa]|spacca|è quell[ao] giust[ao]|questa è quella|(lo )?chiudiamo|mandal[ao] (a|al) master|definitiv[ao]|via così|per me è ok|ok per me|ci siamo)\b/i);
 const ASK_OTHER = U(/\b(mi mandi|mandami|me l[oa] mandi|mi giri|girami|puoi|potresti|riesci a|rifai|rifammi|sistemi|sistemami|alza|abbassa|togli|aggiungi|registra|rimandami|ricordati di)\b/i);
 const SELF = U(/\b(devo|ti mando|ti giro|te l[oa] mando|te l[oa] giro|l[oa] rifaccio|l[oa] sistemo|registro|ci penso io|me ne occupo)\b/i);
+const NEED = U(/\b(mi serv\p{L}*|ci serv\p{L}*|servirebbe|ce la fai|riesci|riusciamo|riusciresti|quando (?:è|sarà) pront[oa]|per quando|mandarmi|avremmo bisogno|ho bisogno)\b/iu);
+/** Ti chiede qualcosa? */
+export const isAsk = (text) => ASK_OTHER.test(String(text || '')) || NEED.test(String(text || ''));
+/** Chi scrive si prende un impegno? */
+export const isPromise = (text) => SELF.test(String(text || ''));
 const DECIDE = U(/\b(decidiamo|abbiamo deciso|facciamo così|teniamo|scartiamo|andiamo con|usiamo|esce il|uscita il|la mettiamo|lasciamo)\b/i);
 
 const WD = { domenica: 0, lunedi: 1, lunedì: 1, martedi: 2, martedì: 2, mercoledi: 3, mercoledì: 3, giovedi: 4, giovedì: 4, venerdi: 5, venerdì: 5, sabato: 6 };

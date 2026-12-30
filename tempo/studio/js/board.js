@@ -1,16 +1,19 @@
 // La board: al centro ciò che stai facendo, intorno il resto diviso per vicinanza. Si sposta a mano o dal foglio.
-// Qui c'è solo l'interfaccia: i conti stanno in plan.js, le modifiche in store.js.
-import { trackOf, addTrack, addTask, updateTask, deleteTask, startTask, stopTask, toggleTask, setHours } from './store.js';
+// Qui c'è solo l'interfaccia: i conti stanno in plan.js e people.js, i posti in layout.js, l'aspetto delle carte in cards.js, le modifiche in store.js.
+import { trackOf, addTrack, addTask, updateTask, deleteTask, startTask, stopTask, toggleTask, setHours, addMsgs, closeMsg } from './store.js';
 import {
   KINDS, TYPICAL, DAY_MAX, NEW, addDays, dowOf, isMine, kindOf, minutesFrom, nameFrom, fmtMin, spentOf, leftOf, setOn, freeOn,
   check, verdict, verdictText, hurt, late, firstFit, bestMove, zones, nextUp, queue,
 } from './plan.js';
 import { h, dateKey } from './util.js';
-import { dueFrom } from './chat.js';
+import { dueFrom, parseChat } from './chat.js';
 import { waLink } from './share.js';
 import { cover } from './covers.js';
 import { icon } from './icons.js';
 import { C } from './copy.js';
+import { people, askFrom, readPaste, keyOf } from './people.js';
+import { place } from './layout.js';
+import { card, face, orb, dots, skinOf } from './cards.js';
 
 const WD = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
 const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
@@ -37,132 +40,328 @@ export function createBoard(ctx) {
   const nameList = (ids) => { const l = ids.map((id) => S.tasks.find((k) => k.id === id)?.what).filter(Boolean); return l.length > 2 ? `«${l[0]}» e altre ${l.length - 1}` : l.map((x) => `«${x}»`).join(' e '); };
   const push = (n) => (n > 1 ? 'non ci stanno più' : 'non ci sta più');
 
-  // ---------------------------------------------------------------- vista
-  function view() {
+  // ---------------------------------------------------------------- viste
+  // tre modi di guardare le stesse carte: oggi (intorno a ciò che fai), settimana (ogni giorno un posto), persone
+  let at = { name: 'oggi' };
+  const listOf = (route) => (route.name === 'persona' ? people(S).find((p) => p.key === keyOf(route.arg)) : null);
+
+  function view(route = { name: 'oggi' }) {
+    at = route;
     const now = Date.now();
-    const z = zones(S, now);
+    const who = listOf(route);
+    const kids = route.name === 'settimana' ? weekKids(now) : route.name === 'persone' ? peopleKids() : route.name === 'persona' ? personKids(who, now) : todayKids(now);
+    const field = h('div', { class: `surface f-${route.name}`, tabindex: 0, role: 'region', 'aria-label': `board: ${who?.name || route.name}. scorri in ogni direzione` }, h('div', { class: 'canvas' }, kids));
+    pan(field);
+    field.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(home); }, { passive: true });
+    return h('main', { class: 'board' }, header(route, who, now), field,
+      h('button', { class: 'recenter glass round', hidden: true, 'aria-label': 'torna al centro', title: 'torna al centro', onclick: () => center(true) }, icon('target', 22)));
+  }
+
+  function header(route, who, now) {
+    const t = today();
+    const mine = queue(S, now).filter((k) => k.day === t);
+    const load = mine.reduce((a, k) => a + (leftOf(S, k, now) || 0), 0);
+    const tab = (name, n) => {
+      const on = route.name === name || (name === 'persone' && route.name === 'persona');
+      return h('a', { class: `lens${on ? ' on' : ''}`, href: name === 'oggi' ? '#/' : `#/${name}`, 'aria-current': on ? 'page' : null, onclick: () => { if (route.name === name) center(true); } }, name, on && n ? h('small', {}, String(n)) : null, name === 'persone' && !on && openMsgs().length ? h('span', { class: 'dot-new' }, h('span', { class: 'sr' }, 'messaggi nuovi')) : null);
+    };
+    const d = new Date(now);
+    return h('header', { class: 'bhead' },
+      h('div', { class: 'bhead-top' },
+        h('button', { class: 'bhead-hours', onclick: openHours, dataset: { f: 'hours' }, 'aria-label': `${WD[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}. ${fmtMin(freeOn(S, t, now))} libere, ${fmtMin(load)} da fare. correggi le ore` },
+          h('span', {}, `${WD[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`),
+          h('span', { class: 'soft' }, setOn(S, t) ? `${fmtMin(freeOn(S, t, now))} libere` : 'oggi chiuso', load ? ` · ${fmtMin(load)} da fare` : '')),
+        h('button', { class: 'bhead-me', onclick: ctx.openSettings, 'aria-label': 'profilo e impostazioni' }, face(S.me.name, 46))),
+      h('h1', { class: 'sr' }, who?.name || route.name),
+      h('nav', { class: 'lenses', 'aria-label': 'viste della board' }, tab('oggi', mine.length), tab('settimana', 0), tab('persone', route.name === 'persone' ? people(S).length : 0)));
+  }
+
+  /** Le carte di oggi, dalla più vicina al centro alla più lontana. */
+  function todayKids(now) {
     const c = check(S, now);
+    const run = S.now && S.tasks.find((k) => k.id === S.now.id);
+    const k0 = run || nextUp(S, now);
+    const msgs = openMsgs();
+    const all = queue(S, now);
+    const rest = all.filter((k) => k !== k0 && k.id !== k0?.id);
+    const z = zones(S, now);
+    const far = addDays(today(), 7);
+    const soon = addDays(today(), 1);
     const bad = late(S, now);
-    const known = queue(S, now).some((k) => k.min != null);
-    const blind = queue(S, now).filter((k) => k.min == null).length;
-    const empty = !S.tasks.some((k) => !k.done);
-    const main = h('main', { class: 'view board' }, h('h1', { class: 'sr' }, 'oggi'),
-      h('div', { class: 'bd-c' }, center(now),
-        empty ? emptyBox() : h('div', { class: 'bd-status' },
-          bad.length ? h('button', { class: 'pill-no', onclick: openLate, dataset: { f: 'late' } }, bad.length === 1 ? 'una cosa non ci sta' : `${bad.length} cose non ci stanno`)
-            : h('p', { class: 'muted' }, known ? 'quello che hai promesso ci sta.' : blind ? 'metti una durata e ti dico se ci sta.' : 'nessuna data promessa.'),
-          blind ? h('p', { class: 'muted small' }, `${blind === 1 ? 'una cosa con una data non ha' : `${blind} cose con una data non hanno`} una durata: non ${blind === 1 ? 'la' : 'le'} conto.`) : null,
-          S.hours.set ? null : h('p', { class: 'muted small' }, 'conto 4 ore libere al giorno, sabato e domenica chiusi. ', h('button', { class: 'link inline', onclick: openHours, dataset: { f: 'fix' } }, 'correggi')))));
-    const zs = [
-      zone('oggi', 'oggi', z.oggi, c, { day: today(), always: !empty }),
-      zone('domani', 'domani', z.domani, c, { day: addDays(today(), 1), always: !empty }),
-      zone('settimana', 'nei prossimi giorni', z.settimana, c, { pick: true }),
-      zone('dopo', 'più avanti', z.dopo, c, { pick: true }),
-      zone('senza', 'senza data', z.senza, c, { none: true }),
-      zone('altri', 'aspetti da altri', z.altri, c, {})];
-    // sul computer due colonne ai lati del centro, sul telefono una sola fila in ordine di tempo
-    if (wide.matches) main.append(h('div', { class: 'bd-l' }, zs[0], zs[5], zs[4]), h('div', { class: 'bd-r' }, zs[1], zs[2], zs[3]));
-    else main.append(...zs.filter(Boolean));
-    const done = doneList(S.tasks);
-    if (done) main.append(h('div', { class: 'bd-done' }, done));
-    return main;
+    if (!k0 && !msgs.length && !z.altri.length) return [startCard(), S.tasks.some((k) => k.done) ? doneCard() : null];
+    return [
+      k0 ? focal(S.tasks.find((k) => k.id === k0.id), c.get(k0.id), now) : calmCard(),
+      bad.length ? lateCard(bad, now) : null,
+      msgs.slice(0, 4).map((m) => msgCard(m, now)),
+      msgs.length > 4 ? moreCard(msgs.length - 4) : null,
+      rest.filter((k) => k.day <= soon).map((k) => taskCard(k, c.get(k.id), now)),
+      z.altri.filter((k) => k.due && k.due <= soon).map((k) => taskCard(k, null, now)),
+      S.hours.set || !all.length ? null : hoursCard(),
+      rest.filter((k) => k.day > soon && k.day <= far).map((k) => taskCard(k, c.get(k.id), now)),
+      z.altri.filter((k) => !k.due || k.due > soon).map((k) => taskCard(k, null, now, 'mini')),
+      z.senza.filter((k) => k.id !== k0?.id).map((k) => taskCard(k, null, now, 'mini')),
+      rest.filter((k) => k.day > far).map((k) => taskCard(k, c.get(k.id), now, 'mini')),
+      pasteCard(), S.tasks.some((k) => k.done) ? doneCard() : null];
   }
 
-  /** Le cose fatte: chiuse, ma sempre lì da riaprire. */
-  let doneOpen = false;
-  function doneList(tasks) {
-    const all = tasks.filter((k) => k.done).sort((a, b) => (b.doneAt || b.at) - (a.doneAt || a.at));
-    if (!all.length) return null;
-    return h('details', { class: 'done', open: doneOpen, ontoggle: (e) => { doneOpen = e.target.open; } },
-      h('summary', {}, `fatte (${all.length})`),
-      h('ul', { class: 'rel-list' }, all.slice(0, 40).map((k) => h('li', { class: 'done-row' },
-        h('span', { class: 'rel-text' }, h('b', {}, k.what), h('span', { class: 'mono muted' }, [titleOf(k), k.doneAt ? dayName(dateKey(k.doneAt)) : null, k.spent >= 1 ? fmtMin(k.spent) : null].filter(Boolean).join(' · '))),
-        h('button', { class: 'btn', 'aria-label': `riapri ${k.what}`, onclick: () => { commit('riapri', () => toggleTask(S, k.id)); toast(`riaperta: ${k.what}.`, { undo: true }); } }, 'riapri')))));
+  /** La settimana: ogni giorno è un posto, le carte stanno dove scadono. */
+  function weekKids(now) {
+    const c = check(S, now);
+    const t = today();
+    const q = queue(S, now);
+    const others = S.tasks.filter((k) => !k.done && !isMine(S, k));
+    const isle = (key, title, sub, list, data) => h('section', { class: `isle${key === t ? ' is-today' : ''}`, 'aria-label': title.join(' '), dataset: data },
+      h('header', {}, h('h2', {}, title[0], title[1] ? h('small', {}, title[1]) : null), data.day ? h('button', { class: 'isle-hours', onclick: openHours, dataset: { f: `h-${key}` }, 'aria-label': `${title.join(' ')}: ${sub}. correggi le ore` }, sub) : h('p', {}, sub)),
+      list.map((k) => taskCard(k, c.get(k.id), now, 'mini')),
+      list.length || !data.day ? null : h('p', { class: 'isle-empty' }, setOn(S, key) ? 'libero' : 'chiuso'));
+    const days = Array.from({ length: 7 }, (_, i) => addDays(t, i)).map((d) => {
+      const list = [...q.filter((k) => k.day === d), ...others.filter((k) => k.due && (k.due < t ? t : k.due) === d)];
+      const load = q.filter((k) => k.day === d).reduce((a, k) => a + (leftOf(S, k, now) || 0), 0);
+      return isle(d, [d === t ? 'oggi' : d === addDays(t, 1) ? 'domani' : WD[dowOf(d)], d.slice(8).replace(/^0/, '')], `${setOn(S, d) ? `${fmtMin(freeOn(S, d, now))} libere` : 'chiuso'}${load ? ` · ${fmtMin(load)} da fare` : ''}`, list, { day: d });
+    });
+    const last = addDays(t, 6);
+    const dopo = [...q.filter((k) => k.day > last), ...others.filter((k) => k.due > last)];
+    const senza = S.tasks.filter((k) => !k.done && !k.due);
+    return [...days,
+      dopo.length ? isle('dopo', ['più avanti'], dopo.length === 1 ? 'una cosa' : `${dopo.length} cose`, dopo, { pick: 1 }) : null,
+      isle('senza', ['senza data'], senza.length === 1 ? 'una cosa' : senza.length ? `${senza.length} cose` : 'lascia qui per togliere la data', senza, { none: 1, ...(senza.length ? {} : { empty: 1 }) })];
   }
 
-  function emptyBox() {
-    return h('div', { class: 'bd-status' },
-      h('h2', { class: 'focus-title' }, 'cosa hai promesso, e a chi?'),
-      h('p', { class: 'muted' }, 'scrivi la prima cosa. ti dico subito se ci sta.'),
-      h('div', { class: 'row mid' }, h('button', { class: 'btn primary', onclick: () => openTask({}) }, 'aggiungi'),
-        S.tracks.length ? null : h('button', { class: 'btn ghost', onclick: ctx.loadDemo }, C.demo)));
+  function peopleKids() {
+    const list = people(S);
+    if (!list.length) return [card('info', { data: { id: 'p0' } }, h('h2', { class: 'card-title' }, 'ancora nessuno'), h('p', {}, 'le persone arrivano da «con chi» nei brani, dalle cose che aspetti e dai messaggi che incolli.'), h('div', { class: 'card-acts' }, h('button', { class: 'cta', onclick: () => openPaste() }, 'incolla un messaggio')))];
+    return list.map((p) => {
+      const line = [p.open.length ? (p.open.length === 1 ? 'un messaggio' : `${p.open.length} messaggi`) : null, p.owe.length ? `devi ${p.owe.length === 1 ? 'una cosa' : `${p.owe.length} cose`}` : null, p.wait.length ? `aspetti ${p.wait.length === 1 ? 'una cosa' : `${p.wait.length} cose`}` : null].filter(Boolean);
+      const next = p.owe[0] || p.wait[0];
+      return card('person', { skin: p.tracks[0] ? skinOf(S, p.tracks[0].id) : null, data: { id: `p-${p.key}` } },
+        h('div', { class: 'person-top' }, face(p.name, 76), p.open.length ? h('span', { class: 'tag' }, 'ti ha scritto') : null),
+        h('a', { class: 'card-title card-open', href: `#/persone/${encodeURIComponent(p.key)}`, dataset: { f: `p-${p.key}` } }, p.name),
+        h('p', { class: 'card-sub' }, line.join(' · ') || 'niente in sospeso'),
+        next ? h('p', { class: 'person-next' }, next.what, next.due ? `, ${dayName(next.due)}` : '') : null);
+    });
   }
 
-  function zone(id, label, list, c, { day = null, pick = false, none = false, always = false }) {
-    if (!list.length && !always) return null;
-    const now = Date.now();
-    let head = null;
-    if (day) {
-      const free = freeOn(S, day, now);
-      const load = list.reduce((a, k) => a + (leftOf(S, k, now) || 0), 0) + queue(S, now).filter((k) => k.id === S.now?.id && k.day === day).reduce((a, k) => a + (leftOf(S, k, now) || 0), 0);
-      head = h('button', { class: 'zone-hours mono', onclick: openHours, dataset: { f: `h-${id}` }, 'aria-label': `${label}: ${fmtMin(free)} libere, ${fmtMin(load)} da fare. correggi le ore` }, setOn(S, day) ? `${fmtMin(free)} libere` : 'chiuso', load ? ` · ${fmtMin(load)} da fare` : '');
-    }
-    return h('section', { class: `zone z-${id}`, 'aria-label': label, dataset: { zone: id, ...(day ? { day } : {}), ...(pick ? { pick: 1 } : {}), ...(none ? { none: 1 } : {}) } },
-      h('header', { class: 'zone-head' }, h('h2', {}, label), head),
-      list.length ? h('div', { class: 'tiles' }, list.map((k) => tile(k, c.get(k.id), id))) : h('p', { class: 'muted zone-empty' }, S.now && day === today() ? 'nient’altro.' : 'libero.'));
+  /** Una persona al centro e intorno tutto ciò che la riguarda. */
+  function personKids(p, now) {
+    if (!p) return [card('info', { data: { id: 'p0' } }, h('h2', { class: 'card-title' }, 'non c’è più niente qui'), h('div', { class: 'card-acts' }, h('a', { class: 'cta', href: '#/persone' }, 'torna alle persone')))];
+    const c = check(S, now);
+    const n = p.owe.length + p.wait.length + p.open.length;
+    return [
+      card('focal person', { skin: p.tracks[0] ? skinOf(S, p.tracks[0].id) : null, data: { id: `p-${p.key}` } },
+        h('div', { class: 'person-top' }, face(p.name, 92), h('a', { class: 'round-btn', href: '#/persone', 'aria-label': 'tutte le persone', title: 'tutte le persone' }, icon('x', 19))),
+        h('h2', { class: 'card-title big-t' }, p.name),
+        h('p', { class: 'card-sub' }, n ? [p.owe.length ? `devi ${p.owe.length === 1 ? 'una cosa' : `${p.owe.length} cose`}` : null, p.wait.length ? `aspetti ${p.wait.length === 1 ? 'una cosa' : `${p.wait.length} cose`}` : null].filter(Boolean).join(' · ') || 'ti ha scritto' : 'niente in sospeso'),
+        p.tracks.length ? h('ul', { class: 'person-tracks' }, p.tracks.slice(0, 5).map((t) => h('li', {}, h('a', { href: `#/t/${t.id}` }, t.title)))) : null,
+        h('div', { class: 'card-acts' }, h('button', { class: 'cta', onclick: () => openPaste(p.name) }, 'ti ha scritto?'), h('button', { class: 'cta soft-cta', onclick: () => openWa(`ciao ${first(p.name)}, `) }, 'scrivi'))),
+      p.open.map((m) => msgCard(m, now)),
+      p.owe.map((k) => taskCard(k, c.get(k.id), now)),
+      p.wait.map((k) => taskCard(k, null, now)),
+      p.msgs.filter((m) => m.state === 'done').slice(0, 3).map((m) => card('mini said', { data: { id: m.id } }, h('p', { class: 'card-sub' }, `ha scritto, ${dayName(dateKey(m.at))}`), h('p', { class: 'said-t' }, m.text)))];
   }
 
-  function tile(k, r, zoneId) {
+  // ---------------------------------------------------------------- carte
+  const openMsgs = () => S.msgs.filter((m) => m.state === 'new').sort((a, b) => b.at - a.at);
+  const personOf = (k) => (isMine(S, k) ? artistOf(k) : k.who);
+
+  /** In alto: la persona, e sotto il brano. Toccandola la board si raccoglie intorno a lei. */
+  function whoRow(name, sub, btns) {
+    const inner = [face(name || S.me.name, 44), h('span', { class: 'who-t' }, h('b', {}, name || 'solo tu'), sub ? h('span', {}, sub) : null)];
+    const linked = name && !isMine(S, { who: name }); // tu non sei fra le persone
+    return h('div', { class: 'who' }, linked ? h('a', { class: 'who-a', href: `#/persone/${encodeURIComponent(keyOf(name))}`, 'aria-label': `${name}${sub ? `, ${sub}` : ''}. vedi tutto di ${name}` }, inner) : h('span', { class: 'who-a' }, inner), h('div', { class: 'who-b' }, btns));
+  }
+  const round = (ic, label, fn, cls = '') => h('button', { class: `round-btn ${cls}`, 'aria-label': label, title: label, onclick: fn }, icon(ic, 19));
+  const whenOf = (k) => (!k.due ? 'senza data' : k.due < today() ? `era per ${dayName(k.due)}` : dayName(k.due));
+  const openCard = (el, id) => (e) => { if (el().dataset.moved) { delete el().dataset.moved; e.preventDefault(); return; } openTask({ id }); };
+
+  function taskCard(k, r, now, size = '') {
     const mine = isMine(S, k);
     const v = mine ? verdict(r) : null;
     const over = k.due && k.due < today();
-    const size = (k.min || 60) > 180 ? 3 : (k.min || 60) > 60 ? 2 : 1;
-    const when = !k.due ? null : over ? `era per ${dayName(k.due)}` : ['oggi', 'domani'].includes(zoneId) ? null : dayName(k.due);
-    const dur = mine ? (k.min == null ? 'quanto dura?' : fmtMin(leftOf(S, k, Date.now()))) : null;
-    const el = h('article', { class: `tile2 k-${k.kind} s${size}${v === 'no' ? ' no' : ''}${mine ? '' : ' theirs'}`, dataset: { id: k.id } },
-      h('button', { class: 'tile-open', dataset: { f: `t-${k.id}` }, 'aria-label': [k.what, titleOf(k), mine ? null : `aspetti ${k.who}`, when, dur, v === 'no' || v === 'pelo' ? verdictText(r) : null].filter(Boolean).join(', ') + '. apri', onclick: (e) => { if (el.dataset.moved) { delete el.dataset.moved; e.preventDefault(); return; } openTask({ id: k.id }); } },
-        h('span', { class: `shape sh-${k.kind}` }, cover(k.trackId)),
-        h('span', { class: 'tile-what' }, k.what),
-        h('span', { class: 'tile-track' }, mine ? [titleOf(k), artistOf(k)].filter(Boolean).join(', ') : `${k.who} · ${titleOf(k)}`),
-        h('span', { class: 'tile-foot mono' }, when ? h('span', { class: over ? 'over' : '' }, when) : null, dur ? h('span', {}, dur) : null),
-        v === 'no' || v === 'pelo' ? h('span', { class: `sign ${v}` }, verdictText(r)) : null),
-      mine ? h('button', { class: 'check tile-check', 'aria-label': `segna fatto: ${k.what}`, onclick: () => finish(k.id) })
-        : h('button', { class: 'tile-ask', 'aria-label': `chiedi a ${k.who}`, title: `chiedi a ${k.who}`, onclick: () => remind(k) }, icon('chat', 18)));
+    const running = S.now?.id === k.id;
+    const dur = mine ? (k.min == null ? null : fmtMin(leftOf(S, k, now))) : null;
+    const state = running ? 'in corso' : !mine ? (over ? 'in ritardo' : 'lo aspetti') : k.min == null ? 'quanto dura?' : k.due ? verdictText(r) : 'senza data';
+    const name = personOf(k);
+    let el = null;
+    const self = () => el;
+    const title = h('button', { class: 'card-title card-open', dataset: { f: `t-${k.id}` }, 'aria-label': `${[k.what, titleOf(k), mine ? null : `lo aspetti da ${k.who}`, whenOf(k), dur, k.due && mine ? state : null].filter(Boolean).join(', ')}. apri`, onclick: openCard(self, k.id) }, k.what);
+    const sub = h('p', { class: 'card-sub' }, [whenOf(k), dur].filter(Boolean).join(' · '));
+    const act = mine ? round('check', `segna fatto: ${k.what}`, () => finish(k.id), 'b-check') : round('chat', `chiedi a ${k.who}`, () => remind(k), 'b-ask');
+    const pill = h('span', { class: `pill v-${v || 'x'}` }, state);
+    el = card(`job ${size || 'mid'}${mine ? '' : ' theirs'}${v === 'no' || over ? ' no' : ''}`, { skin: skinOf(S, k.trackId), sq: size ? 36 : 46, data: { id: k.id } },
+      whoRow(name, titleOf(k), act),
+      size ? [title, h('div', { class: 'mini-foot' }, sub, v === 'no' || v === 'pelo' || !mine || k.min == null || running ? pill : null)]
+        : [h('div', { class: 'mid-row' }, orb(k.kind), h('div', { class: 'mid-t' }, title, sub)),
+          h('div', { class: 'card-foot' }, h('div', { class: 'foot-l' }, h('span', { class: 'foot-lab' }, 'stato'), pill),
+            mine && !running ? round('play', `inizia: ${k.what}`, () => begin(k.id), 'b-play') : mine ? null : round('check', `arrivato: ${k.what}`, () => finish(k.id), 'b-check'))]);
     drag(el, k);
     return el;
   }
 
-  // ---------------------------------------------------------------- il centro
-  function center(now) {
-    const run = S.now && S.tasks.find((k) => k.id === S.now.id);
-    const next = run ? null : nextUp(S, now);
-    const d = new Date(now);
-    const box = h('div', { class: `nowbox${run ? ' on' : ''}`, dataset: { now: 1 } },
-      run ? arc(run, now) : h('div', { class: 'dots', 'aria-hidden': 'true' }, zones(S, now).oggi.slice(0, 7).map((k) => h('i', { class: `shape sh-${k.kind}` }, cover(k.trackId)))),
-      h('div', { class: 'nowdate' }, h('b', {}, String(d.getDate())), h('span', {}, MONTHS[d.getMonth()])));
-    if (!run && !next) return h('div', { class: 'now' }, box);
-    const k = run || next;
-    return h('div', { class: 'now' }, box,
-      h('p', { class: 'now-kick mono' }, run ? 'adesso' : 'la prossima'),
-      h('h2', { class: 'now-what' }, k.what),
-      h('p', { class: 'muted' }, [titleOf(k), artistOf(k), k.due ? `entro ${dayName(k.due)}` : null].filter(Boolean).join(' · ')),
-      h('div', { class: 'row mid' }, run
-        ? [h('button', { class: 'btn primary', dataset: { f: 'done' }, onclick: () => finish(k.id) }, 'fatto'), h('button', { class: 'btn', dataset: { f: 'go' }, onclick: () => halt() }, 'pausa')]
-        : h('button', { class: 'btn primary', dataset: { f: 'go' }, onclick: () => begin(k.id) }, 'inizia'),
-      h('button', { class: 'btn ghost', dataset: { f: 'info' }, onclick: () => openTask({ id: k.id }) }, 'dettagli')));
+  /** La carta al centro: ciò che stai facendo, o la prossima. */
+  function focal(k, r, now) {
+    const run = S.now?.id === k.id;
+    const v = verdict(r);
+    let el = null;
+    const self = () => el;
+    el = card(`focal job${run ? ' run' : ''}${v === 'no' ? ' no' : ''}`, { skin: skinOf(S, k.trackId), sq: 52, data: { id: k.id, now: 1 } },
+      whoRow(artistOf(k), titleOf(k), round('open', `apri ${k.what}`, () => openTask({ id: k.id }), 'b-open')),
+      run ? runBox(k, now) : h('div', { class: 'focal-orb' }, orb(k.kind)),
+      h('p', { class: 'focal-kick' }, run ? 'adesso' : 'la prossima'),
+      h('button', { class: 'card-title big-t card-open', dataset: { f: `t-${k.id}` }, 'aria-label': `${k.what}. apri`, onclick: openCard(self, k.id) }, k.what),
+      h('p', { class: 'card-sub' }, [whenOf(k), run || k.min == null ? null : fmtMin(leftOf(S, k, now)), r && k.due ? verdictText(r) : k.min == null ? 'quanto dura?' : null].filter(Boolean).join(' · ')),
+      h('div', { class: 'card-acts' }, run
+        ? [h('button', { class: 'cta', dataset: { f: 'done' }, onclick: () => finish(k.id) }, 'fatto'), h('button', { class: 'cta soft-cta', dataset: { f: 'go' }, onclick: () => halt() }, 'pausa')]
+        : [h('button', { class: 'cta', dataset: { f: 'go' }, onclick: () => begin(k.id) }, 'inizia'), round('check', `segna fatto: ${k.what}`, () => finish(k.id), 'b-check big-b')]));
+    drag(el, k);
+    return el;
   }
 
-  /** L'arco segue solo l'attività in corso: minuti fatti sulla stima. */
-  function arc(k, now) {
+  /** Quanto manca, a punti, e la barra: minuti fatti sulla stima di questa cosa. */
+  function runBox(k, now) {
     const done = spentOf(S, k, now);
-    const q = k.min ? Math.min(1, done / k.min) : 0;
-    const NS = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 230 116');
-    svg.setAttribute('aria-hidden', 'true');
-    const at = (a) => `${(115 - 96 * Math.cos(a)).toFixed(1)} ${(104 - 96 * Math.sin(a)).toFixed(1)}`;
-    const seg = (a, b, cls) => { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', `M${at(a)}A96 96 0 0 1 ${at(b)}`); p.setAttribute('class', cls); svg.append(p); };
-    for (let i = 0; i < 4; i++) {
-      const a = (i * Math.PI) / 4 + (i ? 0.1 : 0);
-      const b = ((i + 1) * Math.PI) / 4 - (i < 3 ? 0.1 : 0);
-      seg(a, b, 'arc-bg');
-      const e = Math.min(1, Math.max(0, q * 4 - i));
-      if (e > 0.02) seg(a, a + (b - a) * e, 'arc-on');
-    }
     const left = leftOf(S, k, now);
-    return h('div', { class: 'arc' }, svg, h('div', { class: 'arc-t' },
-      h('b', {}, left == null ? fmtMin(done) : left > 0 ? fmtMin(Math.max(1, left)) : `+${fmtMin(done - k.min)}`),
-      h('span', {}, left == null ? 'finora' : left > 0 ? 'alla fine' : 'oltre la stima')));
+    const m = Math.round(left == null ? done : left > 0 ? Math.max(1, left) : done - k.min);
+    const plus = left != null && left <= 0;
+    const text = `${plus ? '+' : ''}${m < 60 ? m : `${Math.floor(m / 60)}h${m % 60 ? String(m % 60).padStart(2, '0') : ''}`}`;
+    const say = left == null ? 'finora' : plus ? 'oltre la stima' : 'alla fine';
+    const q = k.min ? Math.min(1, done / k.min) : 0;
+    return h('div', { class: 'runbox' }, dots(text, `${plus ? 'più ' : ''}${fmtMin(m)} ${say}`), h('span', { class: 'run-lab' }, `${m < 60 ? (m === 1 ? 'minuto ' : 'minuti ') : ''}${say}`),
+      k.min ? h('div', { class: 'runbar', style: `--q:${(q * 100).toFixed(1)}%` }, h('i', {})) : null);
+  }
+
+  /** Un messaggio incollato: la richiesta, il conto già fatto e la risposta pronta. */
+  function msgCard(m, now) {
+    const a = askFrom(S, m, now);
+    const t = a.trackId ? trackOf(S, a.trackId) : null;
+    const name = m.who || 'qualcuno';
+    const yes = (due) => (t ? accept(m, a, due) : openTask({ msg: m, due }));
+    let line = '';
+    let acts = [];
+    const btn = (label, fn, soft) => h('button', { class: `cta${soft ? ' soft-cta' : ''}`, onclick: fn }, label);
+    if (a.type === 'promise') {
+      line = `si prende l’impegno${a.due ? ` per ${dayName(a.due)}` : ''}. lo tengo tra le cose che aspetti?`;
+      acts = [btn('sì, lo aspetto', () => (t ? accept(m, a, a.due) : openTask({ msg: m }))), btn('cambia', () => openTask({ msg: m }), 1)];
+    } else if (a.type === 'note') {
+      line = 'non ci vedo una richiesta.';
+      acts = [btn('è un impegno', () => openTask({ msg: m })), btn('letto', () => drop(m, 'letto.'), 1)];
+    } else {
+      const est = `${fmtMin(a.min)}${a.guess ? ', stima mia' : ''}`;
+      const task = { who: S.me.name || 'io', min: a.min };
+      const before = check(S, now);
+      const after = a.due ? check(S, now, { [NEW]: { ...task, due: a.due } }) : null;
+      const r = after?.get(NEW);
+      const g = r ? hurt(before, after, NEW) : [];
+      const ok = r && verdict(r) !== 'no' && !g.length;
+      const alt = ok ? null : firstFit(S, task, now);
+      const lead = a.past ? `chiedeva per ${dayName(a.said)}, è già passato. ` : '';
+      if (ok) { line = `${dayName(a.due)}: ${verdictText(r)}. (${est})`; acts = [btn(`sì, ${dayName(a.due)}`, () => yes(a.due)), btn('altro giorno', () => openTask({ msg: m }), 1)]; }
+      else {
+        line = `${lead}${!a.due ? (alt ? `ci sta per ${dayName(alt)}.` : 'nei prossimi 60 giorni non ci sta.') : `${dayName(a.due)} ${verdict(r) === 'no' ? `no, ${verdictText(r)}` : `toglie posto a ${nameList(g)}`}.${alt ? ` ${dayName(alt)} sì.` : ''}`} (${est})`;
+        acts = [alt ? btn(a.due ? `proponi ${dayName(alt)}` : `sì, ${dayName(alt)}`, () => yes(alt)) : btn('scegli tu', () => openTask({ msg: m })), a.due ? btn(`${dayName(a.due)} lo stesso`, () => yes(a.due), 1) : btn('altro giorno', () => openTask({ msg: m }), 1)];
+      }
+    }
+    return card('note', { data: { id: m.id } },
+      whoRow(m.who, t ? t.title : 'quale brano?', h('span', { class: 'tag' }, 'nuovo')),
+      h('blockquote', { class: m.text.length > 90 ? 'long' : '' }, m.text),
+      h('p', { class: 'msg-line' }, line),
+      h('div', { class: 'card-acts' }, acts),
+      a.type === 'note' ? null : h('button', { class: 'quiet', onclick: () => drop(m, 'tolto dalla board.') }, 'non è un impegno', h('span', { class: 'sr' }, `: messaggio di ${name}`)));
+  }
+
+  const infoCard = (id, title, text, acts, cls = '') => card(`info ${cls}`, { data: { id } }, h('h2', { class: 'card-title' }, title), text ? h('p', {}, text) : null, h('div', { class: 'card-acts' }, acts));
+  const startCard = () => infoCard('i-start', 'cosa hai promesso, e a chi?', 'scrivi la prima cosa, o incolla il messaggio di chi te l’ha chiesta. ti dico subito se ci sta.', [
+    h('button', { class: 'cta', onclick: () => openTask({}) }, 'aggiungi'), h('button', { class: 'cta soft-cta', onclick: () => openPaste() }, 'incolla'),
+    S.tracks.length ? null : h('button', { class: 'quiet', onclick: ctx.loadDemo }, C.demo)], 'focal');
+  const calmCard = () => infoCard('i-calm', 'niente da fare adesso', 'il resto tocca ad altri.', [h('button', { class: 'cta', onclick: () => openTask({}) }, 'aggiungi')], 'focal');
+  const lateCard = (bad, now) => infoCard('i-late', bad.length === 1 ? 'una cosa non ci sta' : `${bad.length} cose non ci stanno`, `«${bad[0].task.what}», ${dayName(bad[0].task.day)}: ${verdictText(bad[0].r)}.`, [h('button', { class: 'cta', dataset: { f: 'late' }, onclick: openLate }, bestMove(S, now) ? 'cosa sposto?' : 'vedi')], 'alarm');
+  const hoursCard = () => infoCard('i-hours', '4 ore al giorno?', 'è quello che conto adesso, sabato e domenica chiusi. se non è vero, neanche i miei «ci sta» lo sono.', [
+    h('button', { class: 'cta', dataset: { f: 'fix' }, onclick: openHours }, 'correggi'), h('button', { class: 'cta soft-cta', onclick: () => { commit('ore libere', () => { S.hours.set = true; }); toast('bene, conto così.', { undo: true }); } }, 'è giusto')]);
+  const smallCard = (id, ic, text, fn) => card('mini tool-card', { sq: 36, data: { id } }, h('button', { class: 'card-open', dataset: { f: id }, onclick: fn }, icon(ic, 22), h('span', {}, text)));
+  const pasteCard = () => smallCard('i-paste', 'paste', 'incolla un messaggio', () => openPaste());
+  const moreCard = (n) => smallCard('i-more', 'chat', n === 1 ? 'un altro messaggio' : `altri ${n} messaggi`, () => go('#/persone'));
+  const doneCard = () => { const n = S.tasks.filter((k) => k.done).length; return smallCard('i-done', 'check', `fatte (${n})`, () => sheet('fatte', [doneRows(S.tasks.filter((k) => k.done))])); };
+
+  /** Le cose fatte: chiuse, ma sempre lì da riaprire. */
+  let doneOpen = false;
+  const doneRows = (list) => h('ul', { class: 'rel-list' }, [...list].sort((a, b) => (b.doneAt || b.at) - (a.doneAt || a.at)).slice(0, 60).map((k) => h('li', { class: 'done-row' },
+    h('span', { class: 'rel-text' }, h('b', {}, k.what), h('span', { class: 'mono muted' }, [titleOf(k), k.doneAt ? dayName(dateKey(k.doneAt)) : null, k.spent >= 1 ? fmtMin(k.spent) : null].filter(Boolean).join(' · '))),
+    h('button', { class: 'btn', 'aria-label': `riapri ${k.what}`, onclick: () => { closeSheets(true); commit('riapri', () => toggleTask(S, k.id)); toast(`riaperta: ${k.what}.`, { undo: true }); } }, 'riapri'))));
+  function doneList(tasks) {
+    const all = tasks.filter((k) => k.done);
+    if (!all.length) return null;
+    return h('details', { class: 'done', open: doneOpen, ontoggle: (e) => { doneOpen = e.target.open; } }, h('summary', {}, `fatte (${all.length})`), doneRows(all));
+  }
+
+  // ---------------------------------------------------------------- la superficie: si scorre in ogni direzione
+  let raf = 0;
+  const keep = new Map(); // dove eri rimasto in ogni vista, rispetto al centro
+  let origin = { x: 0, y: 0 };
+  const fieldEl = () => document.querySelector('.board > .surface');
+  function home() {
+    raf = 0;
+    const f = fieldEl();
+    const b = document.querySelector('.recenter');
+    if (!f || !b) return;
+    keep.set(keyAt(), { x: f.scrollLeft - origin.x, y: f.scrollTop - origin.y });
+    b.hidden = Math.hypot(f.scrollLeft - origin.x, f.scrollTop - origin.y) < 420;
+  }
+  const keyAt = () => `${at.name}/${at.arg || ''}`;
+  const center = (smooth) => fieldEl()?.scrollTo({ left: origin.x, top: origin.y, behavior: smooth && !reduced() ? 'smooth' : 'auto' });
+
+  /** Porta una carta al centro dello schermo, se non si vede già tutta. */
+  function reveal(id) {
+    const f = fieldEl();
+    const e = f?.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
+    if (!e) return;
+    const r = e.getBoundingClientRect();
+    if (r.top > 130 && r.left > 0 && r.right < f.clientWidth && r.bottom < f.clientHeight - 100) return;
+    f.scrollTo({ left: f.scrollLeft + r.left + r.width / 2 - f.clientWidth / 2, top: f.scrollTop + r.top + r.height / 2 - f.clientHeight / 2, behavior: reduced() ? 'auto' : 'smooth' });
+  }
+
+  /** Mette le carte al loro posto, dopo averle misurate. */
+  function lay() {
+    const f = fieldEl();
+    if (!f) return;
+    const canvas = f.firstElementChild;
+    const vw = f.clientWidth;
+    const vh = f.clientHeight;
+    const cs = getComputedStyle(f);
+    const top = parseFloat(cs.getPropertyValue('--top')) || 150;
+    const bot = parseFloat(cs.getPropertyValue('--bot')) || 120;
+    if (at.name === 'settimana') { origin = { x: 0, y: 0 }; } else {
+      const items = [...canvas.children].map((e) => ({ id: e.dataset.id, h: e.offsetHeight, e }));
+      const w = items[0]?.e.offsetWidth || 300;
+      const gap = 14;
+      const cols = vw < 700 ? 3 : vw >= 1000 && items.length > 7 ? 5 : 3;
+      const { pos, box } = place(items, { cols, w, gap, ky: vw < 700 ? 0.8 : 1.3 });
+      const half = Math.max(vw / 2, box.r + 28, -box.l + 28);
+      const view = vh - top - bot; // lo spazio che si vede davvero, fra testata e barra
+      const up = Math.max(view / 2, -box.t + 20);
+      const down = Math.max(view / 2, box.b + 20);
+      canvas.style.width = `${Math.round(half * 2)}px`;
+      canvas.style.height = `${Math.round(top + up + down + bot)}px`;
+      for (const it of items) { const p = pos.get(it.id); it.e.style.left = `${Math.round(half + p.x)}px`; it.e.style.top = `${Math.round(top + up + p.y)}px`; }
+      // se ci sta tutto nello schermo si centra l'insieme, altrimenti la prima carta
+      const off = box.b - box.t <= view ? (box.t + box.b) / 2 : 0;
+      origin = { x: Math.round(half - vw / 2), y: Math.max(0, Math.round(up + off - view / 2)) };
+    }
+    const k = keep.get(keyAt()) || { x: 0, y: 0 };
+    f.scrollLeft = origin.x + k.x;
+    f.scrollTop = origin.y + k.y;
+    home();
+  }
+
+  /** Con il mouse: prendi lo sfondo e sposta la board. */
+  function pan(f) {
+    f.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' || e.button || e.target.closest('.card,button,a')) return;
+      const s = { x: e.clientX, y: e.clientY, l: f.scrollLeft, t: f.scrollTop };
+      f.classList.add('panning');
+      f.setPointerCapture(e.pointerId);
+      const mv = (v) => { f.scrollLeft = s.l - (v.clientX - s.x); f.scrollTop = s.t - (v.clientY - s.y); };
+      const up = () => { f.classList.remove('panning'); f.removeEventListener('pointermove', mv); f.removeEventListener('pointerup', up); f.removeEventListener('pointercancel', up); };
+      f.addEventListener('pointermove', mv); f.addEventListener('pointerup', up); f.addEventListener('pointercancel', up);
+    });
   }
 
   // ---------------------------------------------------------------- azioni
@@ -185,7 +384,7 @@ export function createBoard(ctx) {
   const begin = (id) => {
     const start = () => commit('inizio', () => startTask(S, id));
     if (S.now && S.now.id !== id && Date.now() - S.now.since > LONG * 60000) stopThen('inizio', () => startTask(S, id), () => 'iniziata.');
-    else { const was = S.now && S.tasks.find((k) => k.id === S.now.id); start(); toast(was && was.id !== id ? `iniziata. «${was.what}» è in pausa.` : 'iniziata.', { undo: true }); window.scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' }); }
+    else { const was = S.now && S.tasks.find((k) => k.id === S.now.id); start(); toast(was && was.id !== id ? `iniziata. «${was.what}» è in pausa.` : 'iniziata.', { undo: true }); if (at.name === 'oggi') center(true); else go('#/'); }
   };
   const halt = () => stopThen('pausa', null, () => 'in pausa. il tempo fatto è segnato.');
   const finish = (id) => {
@@ -202,7 +401,73 @@ export function createBoard(ctx) {
     const a = artistOf(k);
     const r = check(S, Date.now()).get(k.id);
     if (!a || !k.due || !isMine(S, k) || !r || verdict(r) === 'no') return null;
-    return [`scrivi a ${first(a)}`, () => openWa(`ciao ${first(a)}, per «${titleOf(k)}»: ${k.what}. è pronto entro ${dayName(k.due)}.`)];
+    const m = S.msgs.find((x) => x.taskId === k.id);
+    const said = m && askFrom(S, m).said;
+    const text = said && said !== k.due && said >= today() ? `ciao ${first(a)}, per «${titleOf(k)}» ${dayName(said)} non ce la faccio. ${dayName(k.due)} sì: ti va bene?` : `ciao ${first(a)}, per «${titleOf(k)}»: ${k.what}. è pronto entro ${dayName(k.due)}.`;
+    return [`scrivi a ${first(a)}`, () => openWa(text)];
+  }
+
+  // ---------------------------------------------------------------- messaggi
+  let morph = null; // la carta del messaggio diventa la carta dell'impegno
+  function accept(m, a, due) {
+    const now = Date.now();
+    const before = check(S, now);
+    const mine = a.type !== 'promise';
+    const k = commit('impegno', () => {
+      const n = addTask(S, a.trackId, { who: mine ? S.me.name || 'io' : m.who, what: a.what, due, min: mine ? a.min : null, guess: a.guess, kind: a.kind });
+      closeMsg(S, m.id, n.id);
+      morph = [n.id, m.id];
+      return n;
+    });
+    said(k, before, now, due ? 'segnato' : 'segnato, senza data');
+  }
+  /** Dopo una promessa: com'è andata, annulla e la risposta pronta se la data regge. */
+  function said(k, before, now, plain) {
+    const after = check(S, now);
+    const r = after.get(k.id);
+    const g = hurt(before, after, k.id);
+    const p = promiseMsg(k);
+    toast(!k.due ? `${plain}.` : `${dayName(k.due)}${r ? `: ${verdictText(r)}` : ''}.${g.length ? ` però ${nameList(g)} ${push(g.length)}.` : ''}`, { undo: true, actions: p && !g.length ? [p] : [] });
+  }
+  const drop = (m, text) => { commit('messaggio', () => closeMsg(S, m.id)); toast(text, { undo: true }); };
+
+  function openPaste(from = '', seed = '') {
+    const text = h('textarea', { class: 'field', rows: 5, placeholder: 'ciao! riesci a mandarmi il mix entro venerdì?', 'aria-label': 'messaggio', maxlength: 20000 }, seed);
+    const who = h('input', { class: 'field', value: from, placeholder: 'chi te l’ha scritto', 'aria-label': 'chi te l’ha scritto', maxlength: 40 });
+    const names = people(S).map((p) => p.name).slice(0, 10);
+    const chips = h('div', { class: 'chips' });
+    const whoBox = h('div', {}, h('p', { class: 'lab mono' }, 'chi te l’ha scritto'), chips, who);
+    const found = h('p', { class: 'muted small', 'aria-live': 'polite' });
+    let sent = false;
+    const parsed = () => readPaste(text.value, { me: S.me.name, who: who.value });
+    const draw = () => {
+      chips.replaceChildren(...names.map((n) => h('button', { type: 'button', class: `chip${keyOf(n) === keyOf(who.value) ? ' on' : ''}`, 'aria-pressed': String(keyOf(n) === keyOf(who.value)), onclick: () => { who.value = n; draw(); } }, n)));
+      const l = readPaste(text.value, { me: S.me.name });
+      const chat = parseChat(text.value).length > 0;
+      whoBox.hidden = chat;
+      found.textContent = chat ? (l.length ? `${l.length === 1 ? 'un messaggio' : `${l.length} messaggi`} di ${[...new Set(l.map((x) => x.who))].join(', ')}.` : 'qui ci sono solo messaggi tuoi.') : '';
+    };
+    text.addEventListener('input', draw);
+    who.addEventListener('input', draw);
+    const grab = navigator.clipboard?.readText ? h('button', { type: 'button', class: 'btn', onclick: async () => { try { const t = await navigator.clipboard.readText(); if (t) text.value = t; draw(); } catch { text.focus(); toast('il browser non mi lascia leggere gli appunti. incolla tu.'); } } }, 'prendi dagli appunti') : null;
+    const add = () => {
+      const list = parsed();
+      if (!list.length) { text.focus(); text.classList.add('bad'); return; }
+      if (!list[0].who) { who.focus(); who.classList.add('bad'); return; }
+      sent = true;
+      const n = commit('messaggi', () => addMsgs(S, list));
+      closeSheets();
+      if (at.name !== 'oggi' && at.name !== 'persona') go('#/');
+      if (n.length) requestAnimationFrame(() => reveal(n[n.length - 1].id));
+      toast(n.length ? (n.length === 1 ? 'eccolo sulla board.' : `${n.length} messaggi sulla board.`) : 'questo c’era già.', { undo: n.length > 0 });
+    };
+    sheet('ti hanno scritto?', [h('form', { class: 'taskform', onsubmit: (e) => { e.preventDefault(); add(); } },
+      h('p', { class: 'muted' }, 'incolla qui il messaggio. leggo cosa ti chiede e per quando, e ti preparo la risposta. resta su questo dispositivo.'),
+      text, h('div', { class: 'row pasterow' }, grab), found, whoBox,
+      h('div', { class: 'taskacts' }, h('button', { type: 'submit', class: 'btn primary wide' }, 'metti sulla board')))],
+    { dismissed: () => { if (!sent && text.value.trim()) toast('messaggio non aggiunto.', { actions: [['riprendi', () => openPaste(who.value, text.value)]] }); } });
+    draw();
+    setTimeout(() => text.focus(), 60);
   }
 
   function moveTo(id, due, order = null) {
@@ -225,14 +490,15 @@ export function createBoard(ctx) {
     const lift = () => {
       if (!el.isConnected || dragging) return;
       const r = el.getBoundingClientRect();
-      dragging = { cancel: () => end(false), id: k.id, el, ox: sx, oy: sy, sy0: window.scrollY, target: null };
+      dragging = { cancel: () => end(false), id: k.id, el, ox: sx, oy: sy, f: fieldEl(), sl: fieldEl()?.scrollLeft || 0, st: fieldEl()?.scrollTop || 0, target: null };
       el.classList.add('lift');
       el.style.setProperty('--w', `${r.width}px`);
       navigator.vibrate?.(8);
       tray(k);
     };
     const over = (x, y) => {
-      el.style.translate = `${x - dragging.ox}px ${y - dragging.oy + window.scrollY - dragging.sy0}px`;
+      const f = dragging.f;
+      el.style.translate = `${x - dragging.ox + (f ? f.scrollLeft - dragging.sl : 0)}px ${y - dragging.oy + (f ? f.scrollTop - dragging.st : 0)}px`;
       const under = document.elementsFromPoint(x, y).filter((e) => !el.contains(e));
       // sopra i giorni conta solo il giorno: gli spazi fra uno e l'altro non fanno niente
       const hit = under.some((e) => e.closest('.tray')) ? under.find((e) => e.closest('.slot')) : under.find((e) => e.closest('[data-day],[data-now],[data-pick],[data-none]'));
@@ -262,7 +528,7 @@ export function createBoard(ctx) {
       if (t.dataset.pick) { openTask({ id: k.id }); return; }
       if (t.dataset.none) { if (k.due) moveTo(k.id, null); return; }
       const day = t.dataset.day;
-      const cards = [...t.querySelectorAll('.tile2')].filter((c) => c !== el);
+      const cards = [...t.querySelectorAll('.card.job')].filter((c) => c !== el);
       let order = null;
       if (cards.length) {
         let i = cards.findIndex((c) => { const r = c.getBoundingClientRect(); return y < r.top || (y < r.bottom && x < r.left + r.width / 2); });
@@ -275,7 +541,7 @@ export function createBoard(ctx) {
       moveTo(k.id, day, order);
     };
     el.addEventListener('pointerdown', (e) => {
-      if (e.button || armed || dragging || e.target.closest('.check,.tile-ask')) return;
+      if (e.button || armed || dragging || e.target.closest('.round-btn,.cta')) return;
       // si ascolta la finestra: una presa vicino al bordo, o un gesto veloce, non si perde
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
@@ -391,14 +657,16 @@ export function createBoard(ctx) {
   }
 
   /** Aggiungi o cambia una cosa da fare: la risposta arriva mentre scegli il giorno. { id } per cambiare, { tid, what } per aggiungere. */
-  function openTask({ id = null, tid = null, what: seed = '' }) {
+  function openTask({ id = null, tid = null, what: seed = '', msg = null, due: wish }) {
+    const ask = msg && askFrom(S, msg);
     const old = id ? S.tasks.find((k) => k.id === id) : null;
     const f = old ? { ...old } : { trackId: tid || (S.tracks.length ? S.tracks[0].id : '+'), who: S.me.name || 'io', what: seed, due: null, min: TYPICAL.altro, guess: true, kind: 'altro' };
-    const touched = { track: !!(old || tid), due: !!old, min: !!old, kind: !!old };
+    if (ask) Object.assign(f, { what: ask.what, trackId: ask.trackId || '+', due: wish ?? ask.due, min: ask.min, guess: ask.guess, kind: ask.kind, who: ask.type === 'promise' ? msg.who : f.who });
+    const touched = { track: !!(old || tid || ask), due: !!(old || ask), min: !!(old || ask), kind: !!(old || ask) };
     const what = h('input', { class: 'field', value: f.what, placeholder: 'mix 3 ore entro venerdì', 'aria-label': 'cosa', maxlength: 140 });
     const track = h('select', { class: 'field', 'aria-label': 'brano' }, S.tracks.map((t) => h('option', { value: t.id }, [t.title, t.artist].filter(Boolean).join(', '))), h('option', { value: '+' }, '+ nuovo brano'));
     const nt = h('input', { class: 'field', placeholder: C.newTrackTitle, 'aria-label': C.newTrackTitle, maxlength: 80 });
-    const na = h('input', { class: 'field', placeholder: C.newTrackWith, 'aria-label': C.newTrackWith, maxlength: 40 });
+    const na = h('input', { class: 'field', value: msg && !ask.trackId ? msg.who : '', placeholder: C.newTrackWith, 'aria-label': C.newTrackWith, maxlength: 40 });
     const fresh = h('div', { class: 'row fresh' }, nt, na);
     const who = h('div', { class: 'chips' });
     const kinds = h('div', { class: 'chips' });
@@ -501,10 +769,10 @@ export function createBoard(ctx) {
       if (f.trackId === '+' && !nt.value.trim()) { nt.focus(); nt.classList.add('bad'); return false; }
       const now = Date.now();
       const before = check(S, now);
-      const patch = { what: old ? what.value : nameFrom(what.value, dueFrom(what.value, Date.now())), who: f.who, due, min: old || mine() ? f.min : null, guess: f.guess, kind: f.kind };
+      const patch = { what: old || ask ? what.value : nameFrom(what.value, dueFrom(what.value, Date.now())), who: f.who, due, min: old || mine() ? f.min : null, guess: f.guess, kind: f.kind };
       const k = commit(old ? 'modifica' : 'cosa da fare', () => {
         const trackId = f.trackId === '+' ? addTrack(S, { title: nt.value, artist: na.value }).id : f.trackId;
-        if (!old) return addTask(S, trackId, patch);
+        if (!old) { const n = addTask(S, trackId, patch); if (msg && n) { closeMsg(S, msg.id, n.id); morph = [n.id, msg.id]; } return n; }
         old.trackId = trackId;
         if (!mine() && S.now?.id === id) stopTask(S);
         return updateTask(S, id, patch);
@@ -512,26 +780,23 @@ export function createBoard(ctx) {
       saved = true;
       closeSheets();
       if (quiet) return true;
-      const after = check(S, now);
-      const r = after.get(k.id);
-      const g = hurt(before, after, k.id);
-      const m = promiseMsg(k);
-      toast(!due ? (old ? 'salvato.' : 'aggiunta, senza data.') : `${dayName(due)}${r ? `: ${verdictText(r)}` : ''}.${g.length ? ` però ${nameList(g)} ${push(g.length)}.` : ''}`, { undo: true, actions: m && !g.length ? [m] : [] });
+      said(k, before, now, old ? 'salvato' : 'aggiunta, senza data');
       return true;
     }
 
-    sheet(old ? 'cosa da fare' : 'cosa prometti?', [h('form', { class: 'taskform', onsubmit: (e) => { e.preventDefault(); save(); } },
+    const reply = old && !old.done ? promiseMsg(old) : null;
+    sheet(old ? 'cosa da fare' : 'cosa prometti?', [msg ? h('blockquote', { class: 'quoted' }, h('b', {}, msg.who || 'qualcuno'), msg.text) : null, old || msg || tid ? null : h('button', { class: 'btn wide paste-in', onclick: () => { saved = true; closeSheets(true); openPaste('', ''); } }, icon('paste', 18), 'incolla un messaggio'), h('form', { class: 'taskform', onsubmit: (e) => { e.preventDefault(); save(); } },
       h('label', { class: 'lab mono' }, 'cosa'), what,
       h('label', { class: 'lab mono' }, 'brano'), track, fresh,
       h('p', { class: 'lab mono' }, 'entro quando'), days, h('div', { class: 'row datebox' }, date, h('button', { type: 'button', class: 'btn ghost', onclick: () => { f.due = null; touched.due = true; draw(); } }, 'senza data')),
       say, durBox,
       h('p', { class: 'lab mono' }, 'che lavoro è'), kinds,
       h('p', { class: 'lab mono' }, 'a chi tocca'), who, h('div', { class: 'taskacts' }, short, acts),
-      old ? h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn ghost', onclick: () => { closeSheets(); go(`#/t/${old.trackId}`); } }, 'apri il brano'),
+      old ? h('div', { class: 'row' }, reply ? h('button', { type: 'button', class: 'btn', onclick: () => { closeSheets(); reply[1](); } }, reply[0]) : null, h('button', { type: 'button', class: 'btn ghost', onclick: () => { closeSheets(); go(`#/t/${old.trackId}`); } }, 'apri il brano'),
         h('button', { type: 'button', class: 'btn danger', onclick: () => { commit('elimina', () => deleteTask(S, id)); closeSheets(); toast('tolta.', { undo: true }); } }, 'elimina')) : null)],
-    { dismissed: () => { if (!old && !saved && what.value.trim()) toast('non aggiunta.', { actions: [['riprendi', () => openTask({ tid, what: what.value })]] }); } });
+    { dismissed: () => { if (!old && !saved && what.value.trim()) toast('non aggiunta.', { actions: [['riprendi', () => openTask({ tid, msg, what: what.value })]] }); } });
     hideToast();
-    if (!old && seed) read(); else draw();
+    if (!old && !msg && seed) read(); else draw();
     if (f.due) requestAnimationFrame(() => days.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }));
     if (!old) setTimeout(() => what.focus(), 60);
   }
@@ -542,17 +807,20 @@ export function createBoard(ctx) {
   /** Prima di ridisegnare: dove sono le carte e cosa ha il fuoco. */
   function capture() {
     dragging?.cancel();
-    rects = new Map([...document.querySelectorAll('.tile2')].map((e) => [e.dataset.id, e.getBoundingClientRect()]));
+    rects = new Map([...document.querySelectorAll('.board .card')].map((e) => [e.dataset.id, e.getBoundingClientRect()]));
     const a = document.activeElement;
-    const card = a?.closest?.('.tile2');
-    focusKey = a?.dataset?.f ? `[data-f="${CSS.escape(a.dataset.f)}"]` : card ? `.tile2[data-id="${CSS.escape(card.dataset.id)}"] .${a.classList.contains('tile-ask') ? 'tile-ask' : 'tile-check'}` : null;
+    const box = a?.closest?.('.board .card');
+    const cls = a && ['b-check', 'b-ask', 'b-play', 'b-open'].find((x) => a.classList.contains(x));
+    focusKey = a?.dataset?.f ? `[data-f="${CSS.escape(a.dataset.f)}"]` : box ? `.board .card[data-id="${CSS.escape(box.dataset.id)}"] .${cls || 'card-open'}` : null;
   }
   /** Dopo: le carte scivolano dal posto vecchio al nuovo. */
   function settle() {
     seen = marks();
+    lay();
+    if (morph) { const r = rects?.get(morph[1]); if (r) rects.set(morph[0], r); morph = null; }
     if (focusKey) document.querySelector(focusKey)?.focus({ preventScroll: true });
     if (!rects?.size || reduced()) return;
-    for (const e of document.querySelectorAll('.tile2')) {
+    for (const e of document.querySelectorAll('.board .card')) {
       const a = rects.get(e.dataset.id);
       if (!a) { e.animate([{ opacity: 0, transform: 'scale(.94)' }, {}], { duration: 240, easing: 'ease-out' }); continue; }
       const b = e.getBoundingClientRect();
@@ -561,23 +829,21 @@ export function createBoard(ctx) {
       if (Math.abs(x) + Math.abs(y) > 2) e.animate([{ transform: `translate(${x}px,${y}px)` }, {}], { duration: 380, easing: 'cubic-bezier(.16,1,.3,1)' });
     }
   }
-  const wide = matchMedia('(min-width: 1000px)');
-  wide.addEventListener('change', () => { if (document.querySelector('.board') && !dragging) ctx.render(); });
+  let rz = 0;
+  window.addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { if (!dragging) lay(); }); });
   const marks = () => { const now = Date.now(); return JSON.stringify([today(), Math.ceil(freeOn(S, today(), now) / 5), [...check(S, now)].map(([, r]) => (verdict(r) === 'no' ? verdictText(r) : verdict(r)))]); };
   let seen = '';
   function tick() {
     if (dragging || document.body.classList.contains('sheet-open')) return;
-    const old = document.querySelector('.board .now');
-    if (!old) return;
+    if (!fieldEl()) return;
     // si ridisegna tutto solo se è cambiato qualcosa che si vede
     const m = marks();
     if (seen !== m) { ctx.render(); return; }
-    if (!S.now) return;
-    if (old.contains(document.activeElement)) { old.querySelector('.nowbox')?.replaceWith(center(Date.now()).querySelector('.nowbox')); return; }
-    old.replaceWith(center(Date.now()));
+    const k = S.now && S.tasks.find((x) => x.id === S.now.id);
+    if (k) document.querySelector('.runbox')?.replaceWith(runBox(k, Date.now()));
   }
   setInterval(tick, 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 
-  return { view, openTask, finish, doneList, capture, settle };
+  return { view, openTask, openPaste, finish, doneList, capture, settle };
 }
