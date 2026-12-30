@@ -6,9 +6,11 @@ Stesso impianto di Tempo (cartella sopra): JS ES modules puri, nessun build, nes
 
 ## Com'è fatta
 
-- **Home (`#/`)**: un carosello di brani. Quello al centro è in primo piano: dietro c'è la sua copertina sfocata, sotto trovi fase, stato, prossimo passo, definitiva e data di uscita. In alto a sinistra ci sei tu, con il collaboratore del brano in piccolo, come nei Messaggi. I nomi sono quelli che scrivi in «con chi»: niente account.
+- **Oggi (`#/`)**: la board. Al centro ciò che stai facendo, con l'arco che si riempie sulla stima di *quella* cosa. Intorno il resto: oggi, domani, prossimi giorni, più avanti, senza data, cosa aspetti da altri. La forma dice che lavoro è, la larghezza quanto dura. Ogni cosa con una data dice se ci sta nelle ore libere. Trascini una carta su un giorno (o sul centro per iniziarla), oppure la tocchi e scegli il giorno dal foglio: le due strade fanno le stesse cose.
+- **Il conto** (`plan.js`): somma le ore libere da adesso fino al giorno promesso e toglie il lavoro che scade prima o insieme. Oggi conta solo le ore fino a mezzanotte, meno il tempo già lavorato. Le ore partono da 4 al giorno, sabato e domenica chiusi: è un'ipotesi, l'app lo dice e la correggi toccando le ore. Ciò che non ha una durata non entra nel conto, e anche questo è scritto.
+- **Brani (`#/brani`)**: un carosello di brani. Quello al centro è in primo piano: dietro c'è la sua copertina sfocata, sotto trovi fase, stato, prossimo passo, definitiva e data di uscita. In alto a sinistra ci sei tu, con il collaboratore del brano in piccolo, come nei Messaggi. I nomi sono quelli che scrivi in «con chi»: niente account.
 - **Calendario (`#/cal`)**: il mese con le copertine nei giorni di uscita e un puntino sulle scadenze. Sotto ci sono le uscite del mese e i brani ancora senza data.
-- **Barra in vetro** in basso: brani, calendario e + per un brano nuovo.
+- **Barra in vetro** in basso: oggi, brani, calendario e +. Su «oggi» il + aggiunge una cosa da fare, altrove un brano.
 - **Brano (`#/t/…`)**: varianti ascoltabili. A sinistra di ognuna c'è una bandiera che la fissa come **definitiva**. La definitiva la scegli tu e la puoi togliere. L'ok è un'altra cosa: lo dà l'artista ed è legato all'impronta.
 
 ## Il giro
@@ -34,7 +36,9 @@ Impostazioni → servizio compatibile OpenAI: Gemini (chiave gratis), Ollama in 
 
 | File | Ruolo |
 |---|---|
-| `js/store.js` | stato (SCHEMA 2, `migrate`), validazione, operazioni, definitiva, uscite, collaboratori, annulla, demo |
+| `js/store.js` | stato (SCHEMA 3, `migrate`), validazione, operazioni, definitiva, uscite, collaboratori, annulla, demo |
+| `js/plan.js` | il conto delle ore: ci sta o no, primo giorno buono, spostamento migliore. Funzioni pure |
+| `js/board.js` | interfaccia della board: centro, carte, trascinamento, fogli |
 | `js/chat.js` | parser export WhatsApp iOS/Android, unzip, regole di estrazione, scadenze |
 | `js/share.js` | link «chiedi ok», codice di risposta, link wa.me |
 | `js/hash.js` | impronta SHA-256 e confronto per prefisso |

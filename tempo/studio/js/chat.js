@@ -61,7 +61,14 @@ export function dueFrom(text, at) {
   if (U(/\bdomani\b/).test(t)) return day(1);
   const w = t.match(U(/\b(luned[iì]|marted[iì]|mercoled[iì]|gioved[iì]|venerd[iì]|sabato|domenica)\b/));
   if (w) { const diff = (WD[w[1]] - base.getDay() + 7) % 7 || 7; return day(diff); }
-  const d = t.match(/\b(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?\b/);
+  const d = t.match(/\b(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?\b(?!\s*(?:h|or[ae]|min\w*|db|khz|hz|lufs|bpm)\b)/);
+  const mo = t.match(/(?<!\d)(\d{1,2})°?\s+(gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic)(?:naio|braio|zo|ile|gio|gno|lio|osto|tembre|obre|embre)?(?![\p{L}])/u);
+  if (mo && +mo[1] >= 1 && +mo[1] <= 31) {
+    const m = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'].indexOf(mo[2]);
+    let dt = new Date(base.getFullYear(), m, +mo[1]);
+    if (dt.getTime() < base.getTime() - 864e5) dt = new Date(base.getFullYear() + 1, m, +mo[1]);
+    return dateKey(dt.getTime());
+  }
   if (d && +d[2] >= 1 && +d[2] <= 12 && +d[1] >= 1 && +d[1] <= 31) {
     let y = d[3] ? +d[3] : base.getFullYear();
     if (y < 100) y += 2000;

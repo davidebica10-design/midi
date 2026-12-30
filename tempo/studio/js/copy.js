@@ -3,6 +3,8 @@ export const C = {
   brand: 'tempo',
   sub: 'studio',
   library: 'brani',
+  today: 'oggi',
+  promise: 'cosa da fare o da promettere',
   emptyTitle: 'ancora niente.',
   emptyBody: 'il silenzio è sopravvalutato. crea un brano con +, aggiungi la prima variante, chiedi l’ok.',
   demo: 'prova con dati finti',

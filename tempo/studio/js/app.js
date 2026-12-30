@@ -14,6 +14,8 @@ import { encodeAsk, decodeAsk, askLink, askText, replyText, waLink, safeUrl, enc
 import { icon } from './icons.js';
 import { cover } from './covers.js';
 import { C, stageNum } from './copy.js';
+import { createBoard } from './board.js';
+import { fmtMin } from './plan.js';
 
 const S = load();
 if (/[?&]demo\b/.test(location.search) && !S.tracks.length) Object.assign(S, demoState());
@@ -28,6 +30,7 @@ const $fileVerify = document.getElementById('file-verify');
 // ---------------------------------------------------------------- stato → schermo
 function commit(label, fn) {
   snapshot(S, label);
+  hideToast(); // «annulla» vale solo per l'ultima modifica: quello vecchio sparisce
   const r = fn();
   save(S);
   render();
@@ -36,14 +39,27 @@ function commit(label, fn) {
 
 function route() {
   if (/^#\/cal\/?$/.test(location.hash)) return { name: 'cal' };
+  if (/^#\/brani\/?$/.test(location.hash)) return { name: 'lib' };
   const m = location.hash.match(/^#\/(t|ok|s)\/(.+)$/);
-  return m ? { name: m[1], arg: decodeURIComponent(m[2]) } : { name: 'lib' };
+  return m ? { name: m[1], arg: decodeURIComponent(m[2]) } : { name: 'oggi' };
 }
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const go = (hash) => { if (location.hash !== hash) location.hash = hash; else render(); };
 
+// da quale sezione sei entrato in un brano: «indietro» ti riporta lì
+let from = '#/brani';
+let shown = '';
+let board = null;
+
 function render() {
   const r = route();
+  if (r.name === 'oggi') from = '#/';
+  if (r.name === 'lib') from = '#/brani';
+  if (r.name === 'cal') from = '#/cal';
+  // stessa vista: niente animazione d'entrata, si vede solo ciò che è cambiato
+  document.body.classList.toggle('still', shown === location.hash);
+  shown = location.hash;
+  board.capture();
   document.body.dataset.route = r.name;
   $app.replaceChildren();
   if (dataTooNew()) $app.append(h('div', { class: 'alert', role: 'alert' }, C.tooNew));
@@ -53,8 +69,10 @@ function render() {
   else if (r.name === 'ok') $app.append(artistView(r.arg));
   else if (r.name === 's') $app.append(snapView(r.arg));
   else if (r.name === 'cal') $app.append(calendarView(), tabbar('cal'));
-  else $app.append(...homeView(), tabbar('lib'));
+  else if (r.name === 'lib') $app.append(...homeView(), tabbar('lib'));
+  else $app.append(board.view(), tabbar('oggi'));
   renderPlayer();
+  board.settle();
 }
 
 window.addEventListener('hashchange', () => { closeSheets(); render(); window.scrollTo(0, 0); });
@@ -154,10 +172,10 @@ const topbarR = (kid) => h('header', { class: 'topbar-r' }, kid);
 
 // ---------------------------------------------------------------- barra in basso: brani, calendario, +
 function tabbar(active) {
-  const tab = (key, hash, ic, label) => h('a', { class: `tab${active === key ? ' on' : ''}`, href: hash, 'aria-current': active === key ? 'page' : null, 'aria-label': label, title: label }, icon(active === key ? `${ic}Fill` : ic, 26));
+  const tab = (key, hash, ic, label) => h('a', { class: `tab${active === key ? ' on' : ''}`, href: hash, 'aria-current': active === key ? 'page' : null, 'aria-label': label, title: label }, icon(active === key ? `${ic}Fill` : ic, 24), h('span', {}, label));
   return h('nav', { class: 'tabbar', 'aria-label': 'sezioni' },
-    h('div', { class: 'tabs glass' }, tab('lib', '#/', 'card', C.library), tab('cal', '#/cal', 'grid', C.calendar)),
-    h('button', { class: 'tab-add glass', onclick: openNewTrack, 'aria-label': C.newTrack, title: C.newTrack },
+    h('div', { class: 'tabs glass' }, tab('oggi', '#/', 'board', C.today), tab('lib', '#/brani', 'card', C.library), tab('cal', '#/cal', 'grid', C.calendar)),
+    h('button', { class: 'tab-add glass', onclick: active === 'oggi' ? () => board.openTask({}) : openNewTrack, 'aria-label': active === 'oggi' ? C.promise : C.newTrack, title: active === 'oggi' ? C.promise : C.newTrack },
       h('img', { src: 'icons/figma/croce.svg', width: 24, height: 24, alt: '' })));
 }
 
@@ -249,7 +267,7 @@ function trackView(t) {
 
   const view = h('main', { class: 'view track' },
     h('header', { class: 'trackbar' },
-      h('button', { class: 'glass round', onclick: () => go('#/'), 'aria-label': `${C.back}: torna al carosello` }, icon('back', 20)),
+      h('button', { class: 'glass round', onclick: () => go(from), 'aria-label': 'indietro' }, icon('back', 20)),
       avatarStack(t.artist, { onclick: () => openShare(t), label: t.artist ? `condividi con ${t.artist}` : 'condividi' })),
     h('section', { class: 'hero-f' },
       h('div', { class: 'hero-cover-f' },
@@ -281,7 +299,7 @@ function trackView(t) {
         : h('p', { class: 'okline muted' }, h('span', { class: 'dot' }), last ? 'nessun ok' : 'vuoto'),
       st.ok && last && st.ok.version.id !== last.id ? h('p', { class: 'okline warn' }, h('span', { class: 'dot warn' }), `v${last.n} senza ok · `, h('button', { class: 'link', onclick: () => openAsk(t, last) }, 'chiedi ok')) : null,
       tasks.length ? h('ul', { class: 'tasks' }, tasks.map((k) => taskRow(k))) : h('p', { class: 'muted' }, C.nothingOpen),
-      h('button', { class: 'link', onclick: () => openTask(t) }, C.addTask),
+      h('button', { class: 'link', onclick: () => board.openTask({ tid: t.id }) }, C.addTask),
     ]),
 
     h('details', { class: 'block fold' },
@@ -326,8 +344,8 @@ function taskRow(k) {
   const late = k.due && k.due < dateKey(Date.now());
   return h('li', { class: 'task' },
     h('button', { class: 'check', 'aria-label': `segna fatto: ${k.what}`, onclick: () => commit('fatto', () => toggleTask(S, k.id)) }),
-    h('span', { class: 'task-main' },
-      h('span', { class: 'task-who mono' }, '→ ', k.who === S.me.name && k.who ? 'tu' : k.who || '?'),
+    h('button', { class: 'task-main', onclick: () => board.openTask({ id: k.id }), 'aria-label': `${k.what}. cambia` },
+      h('span', { class: 'task-who mono' }, '→ ', k.who === S.me.name && k.who ? 'tu' : k.who || '?', k.min ? ` · ${fmtMin(k.min)}` : ''),
       h('span', { class: 'task-what' }, k.what)),
     k.due ? h('span', { class: `task-due mono${late ? ' late' : ''}` }, fmtDue(k.due)) : null);
 }
@@ -776,28 +794,6 @@ function openNewTrack() {
   setTimeout(() => title.focus(), 60);
 }
 
-function openTask(t) {
-  let who = t.artist || '';
-  const people = [S.me.name || 'io', t.artist].filter(Boolean);
-  const what = h('input', { class: 'field', placeholder: 'rifare la doppia della strofa 2', 'aria-label': 'cosa', maxlength: 140 });
-  const due = h('input', { class: 'field', type: 'date', 'aria-label': 'entro quando' });
-  const chips = h('div', { class: 'chips' });
-  const drawChips = () => chips.replaceChildren(...people.map((p) => h('button', { type: 'button', class: `chip${p === who ? ' on' : ''}`, onclick: () => { who = p; drawChips(); } }, p)));
-  drawChips();
-  const add = (e) => {
-    e.preventDefault();
-    if (!what.value.trim()) { what.focus(); what.classList.add('bad'); return; }
-    commit('cosa da fare', () => applyOps(S, t.id, [{ action: 'task', who, what: what.value, due: due.value || null, by: S.me.name }]));
-    closeSheets();
-  };
-  sheet('cosa da fare', [h('form', { onsubmit: add },
-    h('label', { class: 'lab mono' }, 'chi'), chips,
-    h('label', { class: 'lab mono' }, 'cosa'), what,
-    h('label', { class: 'lab mono' }, 'entro · facoltativo'), due,
-    h('button', { class: 'btn primary wide', type: 'submit' }, 'aggiungi'))]);
-  setTimeout(() => what.focus(), 60);
-}
-
 function openTrackMenu(t) {
   const title = h('input', { class: 'field', value: t.title, 'aria-label': 'titolo', maxlength: 80 });
   const artist = h('input', { class: 'field', value: t.artist, 'aria-label': 'artista', maxlength: 40 });
@@ -808,7 +804,7 @@ function openTrackMenu(t) {
     h('button', { class: 'btn danger wide', onclick: () => confirmSheet(`elimino «${t.title}»?`, 'versioni, ok, registro e audio su questo dispositivo. si può annullare subito dopo, l’audio no.', () => {
       const blobs = commit('elimina brano', () => deleteTrack(S, t.id));
       blobs.forEach((b) => deleteAudio(b).catch(() => {}));
-      go('#/');
+      go(from);
       toast('brano eliminato.', { undo: true });
     }) }, 'elimina brano'),
   ]);
@@ -950,7 +946,7 @@ function confirmSheet(q, detail, yes) {
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheets(); });
 
 let toastTimer = null;
-function toast(text, { undo: withUndo = false, sticky = false } = {}) {
+function toast(text, { undo: withUndo = false, sticky = false, actions = [] } = {}) {
   clearTimeout(toastTimer);
   $toast.replaceChildren(h('span', {}, text));
   if (withUndo && canUndo()) $toast.append(h('button', { class: 'link', onclick: () => {
@@ -959,8 +955,9 @@ function toast(text, { undo: withUndo = false, sticky = false } = {}) {
     render();
     toast(label ? `annullato: ${label}.` : 'niente da annullare.');
   } }, C.undo));
+  for (const [label, fn] of actions) $toast.append(h('button', { class: 'link', onclick: () => { hideToast(); fn(); } }, label));
   $toast.classList.add('in');
-  if (!sticky) toastTimer = setTimeout(hideToast, withUndo ? 6000 : 3200);
+  if (!sticky) toastTimer = setTimeout(hideToast, actions.length ? 10000 : withUndo ? 6000 : 3200);
 }
 function hideToast() { $toast.classList.remove('in'); }
 
@@ -969,6 +966,7 @@ async function copy(text, done) {
 }
 
 // ---------------------------------------------------------------- avvio
+board = createBoard({ S, commit, sheet, closeSheets, toast, hideToast, go, render, loadDemo });
 render();
 persistStorage(); // l'audio sta solo qui: chiedi di non sfrattarlo
 
