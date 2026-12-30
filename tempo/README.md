@@ -20,6 +20,7 @@ Tempo non è un'agenda: costruisce la giornata in base a ciò che stai cercando 
 
 - **Presentazione** (al primo avvio, o da ⋯ → «Raccontami di nuovo di te»): obiettivi, vincoli, progetti, preferenze. Funziona anche senza AI; con un'AI attiva gli obiettivi diventano subito sessioni concrete.
 - **Carta «Adesso»**: una sola cosa da fare, il perché e cosa *non* iniziare. Scrivi «che faccio?» per chiederlo in qualsiasi momento.
+- **«Ci sta?»**: «ci sta un mix di 3 ore entro giovedì?» risponde sì o no guardando quello che hai già, senza cambiare niente. Funziona senza AI e anche da Siri.
 - **Memoria**: le sessioni lasciate a metà ripartono da dove eri rimasto; le sessioni saltate vengono notate («recuperi sabato o alleggerisco l'obiettivo?»).
 - **Sessioni vere**: decompressione dopo il lavoro, pause tra le sessioni, durata massima di fila, giorni in cui stacchi, e uno stop esplicito a fine serata.
 - **Il tuo contesto** (⋯): tutto quello che l'app usa per decidere, modificabile.
@@ -56,6 +57,7 @@ I dati restano sul telefono, dentro l'app installata (le foto in un archivio a p
 | `js/parse.js` | Modalità base: capisce le frasi senza AI (attività, durate, scadenze, vincoli, preferenze, abitudini, obiettivi). |
 | `js/templates.js` | Da obiettivo a sessioni: modelli per categoria (uscita musicale, progetto creativo, allenamento, studio, generico) e validazione dei piani dell'AI. |
 | `js/goals.js` | Le sessioni di un obiettivo entrano prima della scadenza? Riepilogo del piano. |
+| `js/fits.js` | «Ci sta?»: dice se un lavoro regge entro una data, senza aggiungerlo, e avvisa quando una modifica fa superare una scadenza. |
 | `js/learn.js` | Cosa impara dal comportamento: durate reali e fasce orarie in cui fai davvero le cose. |
 | `js/companion.js` | «Adesso»: cosa fare, il perché, cosa non iniziare; osservazioni (massimo 2 al giorno). |
 | `js/viewmodel.js` | Dati delle schermate come funzioni pure (vedi `DESIGN-API.md`). |

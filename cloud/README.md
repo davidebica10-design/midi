@@ -54,7 +54,7 @@ Tutte le richieste (tranne registrazione e accesso) vogliono `Authorization: Bea
 | GET | `/v1/now` | tutti | cosa fare adesso + prossime attività |
 | GET | `/v1/today?day=YYYY-MM-DD` | tutti | la giornata |
 | GET | `/v1/recap?month=YYYY-MM` | tutti | il racconto del mese |
-| POST | `/v1/tell` | tutti | `{text}` (o testo semplice): «Dì a Tempo…» |
+| POST | `/v1/tell` | tutti | `{text}` (o testo semplice): «Dì a Tempo…». Con «ci sta un mix di 3 ore entro giovedì?» risponde senza cambiare niente e aggiunge `fit`: `yes`, `tight`, `no` o `null` (manca qualcosa) |
 | POST | `/mcp` o `/mcp/t/<codice>` | tutti | server MCP (Streamable HTTP) |
 | PUT | `/v1/keys` | dispositivo | `{pub}`: la chiave pubblica del dispositivo che riceve gli inviti diretti |
 | GET | `/v1/keys/<uid>` | dispositivo | la chiave pubblica di un contatto (o la tua) |
