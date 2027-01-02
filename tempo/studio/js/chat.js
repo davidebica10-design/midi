@@ -47,6 +47,11 @@ const NEG = U(/\b(non|no|mica|manco)\b[^.!?\n]{0,25}\b(va bene|approv|mi piace|m
 const APPROVE = U(/\b(approv(o|ato|ata|iamo)|va bene così|ok così|okay così|perfett[oa]|spacca|è quell[ao] giust[ao]|questa è quella|(lo )?chiudiamo|mandal[ao] (a|al) master|definitiv[ao]|via così|per me è ok|ok per me|ci siamo)\b/i);
 const ASK_OTHER = U(/\b(mi mandi|mandami|me l[oa] mandi|mi giri|girami|puoi|potresti|riesci a|rifai|rifammi|sistemi|sistemami|alza|abbassa|togli|aggiungi|registra|rimandami|ricordati di)\b/i);
 const SELF = U(/\b(devo|ti mando|ti giro|te l[oa] mando|te l[oa] giro|l[oa] rifaccio|l[oa] sistemo|registro|ci penso io|me ne occupo)\b/i);
+const NEED = U(/\b(mi serv\p{L}*|ci serv\p{L}*|servirebbe|ce la fai|riesci|riusciamo|riusciresti|quando (?:è|sarà) pront[oa]|per quando|mandarmi|avremmo bisogno|ho bisogno)\b/iu);
+/** Ti chiede qualcosa? */
+export const isAsk = (text) => ASK_OTHER.test(String(text || '')) || NEED.test(String(text || ''));
+/** Chi scrive si prende un impegno? */
+export const isPromise = (text) => SELF.test(String(text || ''));
 const DECIDE = U(/\b(decidiamo|abbiamo deciso|facciamo così|teniamo|scartiamo|andiamo con|usiamo|esce il|uscita il|la mettiamo|lasciamo)\b/i);
 
 const WD = { domenica: 0, lunedi: 1, lunedì: 1, martedi: 2, martedì: 2, mercoledi: 3, mercoledì: 3, giovedi: 4, giovedì: 4, venerdi: 5, venerdì: 5, sabato: 6 };
@@ -59,9 +64,26 @@ export function dueFrom(text, at) {
   if (U(/\b(oggi|stasera|entro sera)\b/).test(t)) return day(0);
   if (U(/\bdopodomani\b/).test(t)) return day(2);
   if (U(/\bdomani\b/).test(t)) return day(1);
+  const mo = t.match(/(?<!\d)(\d{1,2})°?\s+(gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic)(?:naio|braio|zo|ile|gio|gno|lio|osto|tembre|obre|embre)?(?![\p{L}])/u);
+  if (mo && +mo[1] >= 1 && +mo[1] <= 31) {
+    const m = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'].indexOf(mo[2]);
+    let dt = new Date(base.getFullYear(), m, +mo[1]);
+    if (dt.getTime() < base.getTime() - 864e5) dt = new Date(base.getFullYear() + 1, m, +mo[1]);
+    return dateKey(dt.getTime());
+  }
+  const full = U(/\b(?:luned[iì]|marted[iì]|mercoled[iì]|gioved[iì]|venerd[iì]|sabato|domenica),?\s+\d{1,2}[/.]\d{1,2}\b/).test(t);
   const w = t.match(U(/\b(luned[iì]|marted[iì]|mercoled[iì]|gioved[iì]|venerd[iì]|sabato|domenica)\b/));
-  if (w) { const diff = (WD[w[1]] - base.getDay() + 7) % 7 || 7; return day(diff); }
-  const d = t.match(/\b(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?\b/);
+  if (w && !full) {
+    // «venerdì 8»: vale il numero, se quel giorno è davvero un venerdì. «venerdì 16 tracce» resta il prossimo venerdì
+    const n = +(t.slice(w.index).match(/^[^\p{L}]*\p{L}+,?\s+(\d{1,2})(?![\d.,:/]|\s*(?:h|or[ae]|min\p{L}*)(?!\p{L}))/u)?.[1] || 0);
+    for (let k = 0; n && k < 90; k++) {
+      const x = new Date(base.getFullYear(), base.getMonth(), base.getDate() + k);
+      if (x.getDate() === n && x.getDay() === WD[w[1]]) return day(k);
+    }
+    const diff = (WD[w[1]] - base.getDay() + 7) % 7 || 7;
+    return day(diff);
+  }
+  const d = t.match(/\b(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?\b(?!\s*(?:h|or[ae]|min\w*|db|khz|hz|lufs|bpm)\b)/);
   if (d && +d[2] >= 1 && +d[2] <= 12 && +d[1] >= 1 && +d[1] <= 31) {
     let y = d[3] ? +d[3] : base.getFullYear();
     if (y < 100) y += 2000;

@@ -11,9 +11,13 @@ import { putAudio, deleteAudio, clearAudio, audioUrl, analyze, persistStorage } 
 import { parseChat, participants, extract, readChatFile, sampleChat } from './chat.js';
 import { aiExtract, aiReady, PRESETS } from './ai.js';
 import { encodeAsk, decodeAsk, askLink, askText, replyText, waLink, safeUrl, encodeSnap, decodeSnap, snapLink, snapText } from './share.js';
+import { watchSquircles } from '../../js/squircle.js';
 import { icon } from './icons.js';
 import { cover } from './covers.js';
 import { C, stageNum } from './copy.js';
+import { createBoard } from './board.js';
+import { fmtMin, isMine, fixedOn } from './plan.js';
+import { schedule, slotsOf } from './orari.js';
 
 const S = load();
 if (/[?&]demo\b/.test(location.search) && !S.tracks.length) Object.assign(S, demoState());
@@ -28,7 +32,9 @@ const $fileVerify = document.getElementById('file-verify');
 // ---------------------------------------------------------------- stato → schermo
 function commit(label, fn) {
   snapshot(S, label);
+  hideToast(); // «annulla» vale solo per l'ultima modifica: quello vecchio sparisce
   const r = fn();
+  S.slots = slotsOf(schedule(S, Date.now())); // dove ho messo ogni cosa: la prossima volta non rimescolo
   save(S);
   render();
   return r;
@@ -36,15 +42,37 @@ function commit(label, fn) {
 
 function route() {
   if (/^#\/cal\/?$/.test(location.hash)) return { name: 'cal' };
+  if (/^#\/brani\/?$/.test(location.hash)) return { name: 'lib' };
+  if (/^#\/persone\/?$/.test(location.hash)) return { name: 'persone', board: true };
+  const g = location.hash.match(/^#\/g\/(\d{4}-\d\d-\d\d)$/);
+  if (g && g[1] >= dateKey(Date.now()) && dateKey(Date.parse(`${g[1]}T12:00`)) === g[1]) return { name: 'giorno', arg: g[1], board: true };
+  const p = location.hash.match(/^#\/persone\/(.+)$/);
+  if (p) { try { return { name: 'persona', arg: decodeURIComponent(p[1]), board: true }; } catch { return { name: 'persone', board: true }; } }
   const m = location.hash.match(/^#\/(t|ok|s)\/(.+)$/);
-  return m ? { name: m[1], arg: decodeURIComponent(m[2]) } : { name: 'lib' };
+  return m ? { name: m[1], arg: decodeURIComponent(m[2]) } : { name: 'oggi', board: true };
 }
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const go = (hash) => { if (location.hash !== hash) location.hash = hash; else render(); };
+const go = (hash) => {
+  if (location.hash === hash) render();
+  else if (sheetState()) location.replace(hash); // il passo del foglio diventa quello della pagina
+  else location.hash = hash;
+};
+
+// da quale sezione sei entrato in un brano: «indietro» ti riporta lì
+let from = '#/brani';
+let shown = '';
+let board = null;
 
 function render() {
   const r = route();
-  document.body.dataset.route = r.name;
+  if (r.board) from = location.hash || '#/';
+  if (r.name === 'lib') from = '#/brani';
+  if (r.name === 'cal') from = '#/cal';
+  // stessa vista: niente animazione d'entrata, si vede solo ciò che è cambiato
+  document.body.classList.toggle('still', shown === location.hash);
+  shown = location.hash;
+  board.capture();
+  document.body.dataset.route = r.board ? 'oggi' : r.name;
   $app.replaceChildren();
   if (dataTooNew()) $app.append(h('div', { class: 'alert', role: 'alert' }, C.tooNew));
   else if (saveFailed()) $app.append(h('div', { class: 'alert', role: 'alert' }, C.saveFail));
@@ -53,8 +81,10 @@ function render() {
   else if (r.name === 'ok') $app.append(artistView(r.arg));
   else if (r.name === 's') $app.append(snapView(r.arg));
   else if (r.name === 'cal') $app.append(calendarView(), tabbar('cal'));
-  else $app.append(...homeView(), tabbar('lib'));
+  else if (r.name === 'lib') $app.append(...homeView(), tabbar(''));
+  else $app.append(board.view(r), tabbar('oggi'));
   renderPlayer();
+  board.settle();
 }
 
 window.addEventListener('hashchange', () => { closeSheets(); render(); window.scrollTo(0, 0); });
@@ -152,16 +182,16 @@ function avatarStack(collab, { onclick, label, big = 46 } = {}) {
 /** Testata minima di home e calendario: solo gli avatar, in alto a destra. */
 const topbarR = (kid) => h('header', { class: 'topbar-r' }, kid);
 
-// ---------------------------------------------------------------- barra in basso: brani, calendario, +
+// ---------------------------------------------------------------- i soli comandi: a sinistra board e calendario, a destra +
 function tabbar(active) {
-  const tab = (key, hash, ic, label) => h('a', { class: `tab${active === key ? ' on' : ''}`, href: hash, 'aria-current': active === key ? 'page' : null, 'aria-label': label, title: label }, icon(active === key ? `${ic}Fill` : ic, 26));
+  const tab = (key, hash, ic, label) => h('a', { class: `tab${active === key ? ' on' : ''}`, href: hash, 'aria-current': active === key ? 'page' : null, 'aria-label': label, title: label }, icon(active === key ? `${ic}Fill` : ic, 24), h('span', {}, label));
   return h('nav', { class: 'tabbar', 'aria-label': 'sezioni' },
-    h('div', { class: 'tabs glass' }, tab('lib', '#/', 'card', C.library), tab('cal', '#/cal', 'grid', C.calendar)),
-    h('button', { class: 'tab-add glass', onclick: openNewTrack, 'aria-label': C.newTrack, title: C.newTrack },
-      h('img', { src: 'icons/figma/croce.svg', width: 24, height: 24, alt: '' })));
+    h('div', { class: 'tabs glass' }, tab('oggi', '#/', 'board', 'board'), tab('cal', '#/cal', 'grid', C.calendar)),
+    h('button', { class: 'tab-add glass', onclick: active ? () => board.openSay() : openNewTrack, 'aria-label': active ? C.promise : C.newTrack, title: active ? C.promise : C.newTrack },
+      icon('plus', 26)));
 }
 
-// ---------------------------------------------------------------- calendario delle uscite
+// ---------------------------------------------------------------- calendario generale: tutto il mese, ogni giorno apre la sua board
 const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
 
 function calendarView() {
@@ -172,6 +202,8 @@ function calendarView() {
   const today = dateKey(Date.now());
   const rel = releasesIn(S, y, m);
   const dues = duesIn(S, y, m);
+  const ts = Date.now();
+  const sch = schedule(S, ts, { days: 62 });
   const lead = (new Date(y, m, 1).getDay() + 6) % 7; // lunedì per primo
   const days = new Date(y, m + 1, 0).getDate();
   const cells = [];
@@ -180,14 +212,19 @@ function calendarView() {
     const key = `${y}-${pad2(m + 1)}-${pad2(d)}`;
     const out = rel.filter((t) => t.release === key);
     const due = dues.filter((k) => k.due === key);
-    const label = [`${d} ${MONTHS[m]}`, out.length && `${count(out.length)} uscite: ${out.map((t) => t.title).join(', ')}`, due.length && `${count(due.length)} scadenze`].filter(Boolean).join('. ');
-    cells.push(h(out.length || due.length ? 'button' : 'span', {
-      class: `day${out.length ? ' has-out' : ''}${key === today ? ' today' : ''}${key < today ? ' past' : ''}`,
-      'aria-label': label, onclick: out.length || due.length ? () => openDay(key) : null,
+    const plan = (sch.days.get(key) || (key > today ? fixedOn(S, key) : [])).filter((b) => b.type !== 'week');
+    const gone = key <= today ? S.tasks.filter((k) => k.done && k.doneAt && dateKey(k.doneAt) === key).length : 0;
+    const load = plan.reduce((a, b) => a + b.end - b.start, 0);
+    const label = [`${d} ${MONTHS[m]}`, plan.length && `${count(plan.length)} impegni, ${fmtMin(load)}`, gone && `${count(gone)} fatte`, out.length && `${count(out.length)} uscite: ${out.map((t) => t.title).join(', ')}`, due.length && `${count(due.length)} scadenze`].filter(Boolean).join('. ');
+    const open = key >= today ? () => go(key === today ? '#/' : `#/g/${key}`) : out.length || due.length || gone ? () => openDay(key) : null;
+    cells.push(h(open ? 'button' : 'span', {
+      class: `day${out.length ? ' has-out' : ''}${key === today ? ' today' : ''}${key < today ? ' past' : ''}`, 'aria-label': label, onclick: open,
     },
     out.length ? h('span', { class: 'day-cover' }, cover(out[0].id)) : null,
     h('span', { class: 'day-n mono' }, String(d)),
     out.length > 1 ? h('span', { class: 'day-more mono' }, `+${out.length - 1}`) : null,
+    // la barra è lunga quanto il lavoro di quel giorno: otto ore la riempiono
+    load ? h('span', { class: 'day-load', style: `--q:${Math.min(100, Math.max(14, Math.round(load / 4.8)))}%`, 'aria-hidden': 'true' }, h('i', {})) : null,
     due.length ? h('span', { class: 'day-dot', 'aria-hidden': 'true' }) : null));
   }
   const undated = S.tracks.filter((t) => !t.release);
@@ -203,7 +240,7 @@ function calendarView() {
     h('div', { class: 'weekdays mono', 'aria-hidden': 'true' }, ['l', 'm', 'm', 'g', 'v', 's', 'd'].map((d) => h('span', {}, d))),
     h('div', { class: 'month', role: 'group', 'aria-label': `${MONTHS[m]} ${y}` }, cells),
     rel.length ? h('ul', { class: 'rel-list' }, rel.map((t) => relRow(t, () => go(`#/t/${t.id}`), fmtDay(new Date(t.release + 'T12:00').getTime())))) : null,
-    undated.length ? block('', 'senza data', [
+    undated.length ? block('', 'brani senza uscita', [
       h('ul', { class: 'rel-list' }, undated.map((t) => relRow(t, () => openRelease(t), '+ data'))),
     ]) : null);
 }
@@ -219,12 +256,15 @@ function relRow(t, onclick, side) {
 function openDay(key) {
   const out = S.tracks.filter((t) => t.release === key);
   const due = S.tasks.filter((k) => !k.done && k.due === key);
+  const gone = S.tasks.filter((k) => k.done && k.doneAt && dateKey(k.doneAt) === key);
   sheet(fmtDue(key), [
     out.length ? h('p', { class: 'lab mono' }, 'escono') : null,
     out.length ? h('ul', { class: 'rel-list' }, out.map((t) => relRow(t, () => { closeSheets(true); go(`#/t/${t.id}`); }, 'apri'))) : null,
     due.length ? h('p', { class: 'lab mono' }, 'scadenze') : null,
-    due.length ? h('ul', { class: 'tasks' }, due.map((k) => h('li', { class: 'task' },
-      h('span', { class: 'task-main' }, h('span', { class: 'task-who mono' }, '→ ', k.who === S.me.name && k.who ? 'tu' : k.who || '?', ' · ', trackOf(S, k.trackId)?.title || ''), h('span', { class: 'task-what' }, k.what))))) : null,
+    due.length ? h('ul', { class: 'tasks' }, due.map((k) => h('li', { class: 'task solo' },
+      h('button', { class: 'task-main', onclick: () => board.openTask({ id: k.id }), 'aria-label': `${k.what}. cambia` }, h('span', { class: 'task-who mono' }, '→ ', [isMine(S, k) ? 'tu' : k.who, trackOf(S, k.trackId)?.title].filter(Boolean).join(' · ')), h('span', { class: 'task-what' }, k.what))))) : null,
+    gone.length ? h('p', { class: 'lab mono' }, 'fatte') : null,
+    board.doneList(gone),
   ]);
 }
 
@@ -249,7 +289,7 @@ function trackView(t) {
 
   const view = h('main', { class: 'view track' },
     h('header', { class: 'trackbar' },
-      h('button', { class: 'glass round', onclick: () => go('#/'), 'aria-label': `${C.back}: torna al carosello` }, icon('back', 20)),
+      h('button', { class: 'glass round', onclick: () => go(from), 'aria-label': 'indietro' }, icon('back', 20)),
       avatarStack(t.artist, { onclick: () => openShare(t), label: t.artist ? `condividi con ${t.artist}` : 'condividi' })),
     h('section', { class: 'hero-f' },
       h('div', { class: 'hero-cover-f' },
@@ -281,7 +321,8 @@ function trackView(t) {
         : h('p', { class: 'okline muted' }, h('span', { class: 'dot' }), last ? 'nessun ok' : 'vuoto'),
       st.ok && last && st.ok.version.id !== last.id ? h('p', { class: 'okline warn' }, h('span', { class: 'dot warn' }), `v${last.n} senza ok · `, h('button', { class: 'link', onclick: () => openAsk(t, last) }, 'chiedi ok')) : null,
       tasks.length ? h('ul', { class: 'tasks' }, tasks.map((k) => taskRow(k))) : h('p', { class: 'muted' }, C.nothingOpen),
-      h('button', { class: 'link', onclick: () => openTask(t) }, C.addTask),
+      board.doneList(S.tasks.filter((k) => k.trackId === t.id)),
+      h('button', { class: 'link', onclick: () => board.openTask({ tid: t.id }) }, C.addTask),
     ]),
 
     h('details', { class: 'block fold' },
@@ -325,9 +366,9 @@ function block(n, label, kids) {
 function taskRow(k) {
   const late = k.due && k.due < dateKey(Date.now());
   return h('li', { class: 'task' },
-    h('button', { class: 'check', 'aria-label': `segna fatto: ${k.what}`, onclick: () => commit('fatto', () => toggleTask(S, k.id)) }),
-    h('span', { class: 'task-main' },
-      h('span', { class: 'task-who mono' }, '→ ', k.who === S.me.name && k.who ? 'tu' : k.who || '?'),
+    h('button', { class: 'check', 'aria-label': `segna fatto: ${k.what}`, onclick: () => board.finish(k.id) }),
+    h('button', { class: 'task-main', onclick: () => board.openTask({ id: k.id }), 'aria-label': `${k.what}. cambia` },
+      h('span', { class: 'task-who mono' }, '→ ', isMine(S, k) ? 'tu' : k.who, k.min ? ` · ${fmtMin(k.min)}` : ''),
       h('span', { class: 'task-what' }, k.what)),
     k.due ? h('span', { class: `task-due mono${late ? ' late' : ''}` }, fmtDue(k.due)) : null);
 }
@@ -776,28 +817,6 @@ function openNewTrack() {
   setTimeout(() => title.focus(), 60);
 }
 
-function openTask(t) {
-  let who = t.artist || '';
-  const people = [S.me.name || 'io', t.artist].filter(Boolean);
-  const what = h('input', { class: 'field', placeholder: 'rifare la doppia della strofa 2', 'aria-label': 'cosa', maxlength: 140 });
-  const due = h('input', { class: 'field', type: 'date', 'aria-label': 'entro quando' });
-  const chips = h('div', { class: 'chips' });
-  const drawChips = () => chips.replaceChildren(...people.map((p) => h('button', { type: 'button', class: `chip${p === who ? ' on' : ''}`, onclick: () => { who = p; drawChips(); } }, p)));
-  drawChips();
-  const add = (e) => {
-    e.preventDefault();
-    if (!what.value.trim()) { what.focus(); what.classList.add('bad'); return; }
-    commit('cosa da fare', () => applyOps(S, t.id, [{ action: 'task', who, what: what.value, due: due.value || null, by: S.me.name }]));
-    closeSheets();
-  };
-  sheet('cosa da fare', [h('form', { onsubmit: add },
-    h('label', { class: 'lab mono' }, 'chi'), chips,
-    h('label', { class: 'lab mono' }, 'cosa'), what,
-    h('label', { class: 'lab mono' }, 'entro · facoltativo'), due,
-    h('button', { class: 'btn primary wide', type: 'submit' }, 'aggiungi'))]);
-  setTimeout(() => what.focus(), 60);
-}
-
 function openTrackMenu(t) {
   const title = h('input', { class: 'field', value: t.title, 'aria-label': 'titolo', maxlength: 80 });
   const artist = h('input', { class: 'field', value: t.artist, 'aria-label': 'artista', maxlength: 40 });
@@ -808,7 +827,7 @@ function openTrackMenu(t) {
     h('button', { class: 'btn danger wide', onclick: () => confirmSheet(`elimino «${t.title}»?`, 'versioni, ok, registro e audio su questo dispositivo. si può annullare subito dopo, l’audio no.', () => {
       const blobs = commit('elimina brano', () => deleteTrack(S, t.id));
       blobs.forEach((b) => deleteAudio(b).catch(() => {}));
-      go('#/');
+      go(from);
       toast('brano eliminato.', { undo: true });
     }) }, 'elimina brano'),
   ]);
@@ -869,6 +888,7 @@ function openSettings() {
     h('div', { class: 'profile' }, avatar(S.me.name, { me: true, size: 64 }),
       h('div', {}, h('b', {}, S.me.name || 'tu'), h('span', { class: 'mono muted' }, `${count(S.tracks.length)} brani · ${count(people.length)} collaboratori`))),
     people.length ? h('ul', { class: 'people' }, people.map((p) => h('li', {}, avatar(p.name, { size: 28 }), h('span', {}, p.name), h('span', { class: 'mono muted' }, `${count(p.tracks)} brani`)))) : null,
+    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => { closeSheets(); go('#/brani'); } }, C.library), h('button', { class: 'btn', onclick: () => { closeSheets(); go('#/persone'); } }, 'persone'), h('button', { class: 'btn', onclick: () => board.openHabits() }, 'le tue abitudini')),
     h('label', { class: 'lab mono' }, '01 tu'), name,
     h('label', { class: 'lab mono' }, '02 il tuo whatsapp · dove arrivano gli ok'), phone,
     h('label', { class: 'lab mono' }, '03 ai · facoltativa, legge solo testo'), preset, base, model, key,
@@ -922,8 +942,19 @@ function iconBtn(name, label, onclick, extra = '') {
   return h('button', { class: `icon-btn ${extra}`, 'aria-label': label, title: label, onclick }, icon(name, extra === 'small' ? 16 : 18));
 }
 
-function sheet(title, kids) {
+// un foglio aperto è un passo nella cronologia: «indietro» chiude il foglio, non la pagina
+const sheetState = () => { try { return !!history.state?.sheet; } catch { return false; } };
+window.addEventListener('popstate', () => { if (!sheetState() && $sheets.children.length) closeSheets(); });
+if (sheetState()) history.replaceState(null, '');
+function dropSheetState() { if (sheetState() && !document.body.classList.contains('sheet-open')) history.back(); }
+
+let onDismiss = null;
+/** `dismissed`: cosa fare se il foglio si chiude senza salvare (X, fuori, Esc, indietro). */
+function sheet(title, kids, { dismissed = null } = {}) {
+  onDismiss = null;
   closeSheets(true);
+  onDismiss = dismissed;
+  if (!sheetState()) try { history.pushState({ sheet: 1 }, ''); } catch { /* cornice senza cronologia */ }
   const panel = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
     h('div', { class: 'sheet-head' }, h('h2', { class: 'sheet-title' }, title), iconBtn('x', 'chiudi', closeSheets)),
     h('div', { class: 'sheet-body' }, kids));
@@ -936,9 +967,13 @@ function sheet(title, kids) {
 // uscita più corta e piccola dell'entrata; istantanea quando un foglio ne sostituisce un altro
 function closeSheets(instant = false) {
   document.body.classList.remove('sheet-open');
+  const left = onDismiss;
+  onDismiss = null;
+  if (left) left();
+  setTimeout(dropSheetState, 0);
   const wraps = [...$sheets.children];
   if (!wraps.length) return;
-  if (instant || matchMedia('(prefers-reduced-motion: reduce)').matches) { $sheets.replaceChildren(); return; }
+  if (instant === true || matchMedia('(prefers-reduced-motion: reduce)').matches) { $sheets.replaceChildren(); return; }
   wraps.forEach((w) => { w.classList.remove('in'); w.classList.add('out'); });
   setTimeout(() => wraps.forEach((w) => w.remove()), 220);
 }
@@ -950,7 +985,7 @@ function confirmSheet(q, detail, yes) {
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheets(); });
 
 let toastTimer = null;
-function toast(text, { undo: withUndo = false, sticky = false } = {}) {
+function toast(text, { undo: withUndo = false, sticky = false, actions = [] } = {}) {
   clearTimeout(toastTimer);
   $toast.replaceChildren(h('span', {}, text));
   if (withUndo && canUndo()) $toast.append(h('button', { class: 'link', onclick: () => {
@@ -959,8 +994,9 @@ function toast(text, { undo: withUndo = false, sticky = false } = {}) {
     render();
     toast(label ? `annullato: ${label}.` : 'niente da annullare.');
   } }, C.undo));
+  for (const [label, fn] of actions) $toast.append(h('button', { class: 'link', onclick: () => { hideToast(); fn(); } }, label));
   $toast.classList.add('in');
-  if (!sticky) toastTimer = setTimeout(hideToast, withUndo ? 6000 : 3200);
+  if (!sticky) toastTimer = setTimeout(hideToast, actions.length ? 10000 : withUndo ? 6000 : 3200);
 }
 function hideToast() { $toast.classList.remove('in'); }
 
@@ -969,6 +1005,8 @@ async function copy(text, done) {
 }
 
 // ---------------------------------------------------------------- avvio
+watchSquircles($app, '.skin');
+board = createBoard({ S, commit, sheet, closeSheets, toast, hideToast, go, render, loadDemo, openSettings });
 render();
 persistStorage(); // l'audio sta solo qui: chiedi di non sfrattarlo
 
