@@ -2,6 +2,7 @@
 import { dateKey } from './util.js';
 import { parseChat, dueFrom, isAsk, isPromise } from './chat.js';
 import { isMine, kindOf, minutesFrom, nameFrom, TYPICAL } from './plan.js';
+import { usualMin } from './habits.js';
 
 export const keyOf = (name) => String(name || '').trim().toLowerCase();
 const same = (a, b) => keyOf(a) === keyOf(b);
@@ -18,7 +19,7 @@ export function people(s) {
   for (const t of s.tracks) get(t.artist)?.tracks.push(t);
   for (const k of s.tasks) {
     if (k.done) continue;
-    if (isMine(s, k)) get(s.tracks.find((t) => t.id === k.trackId)?.artist)?.owe.push(k);
+    if (isMine(s, k)) get(k.per || s.tracks.find((t) => t.id === k.trackId)?.artist)?.owe.push(k);
     else get(k.who)?.wait.push(k);
   }
   for (const m of s.msgs) get(m.who)?.msgs.push(m);
@@ -29,10 +30,14 @@ export function people(s) {
   return list.sort((a, b) => rank(a) - rank(b) || due(a.owe[0] || a.wait[0] || {}).localeCompare(due(b.owe[0] || b.wait[0] || {})) || a.name.localeCompare(b.name));
 }
 
+/** Il brano nominato nel testo, se c'è. */
+export const titleIn = (s, text) => { const has = mentions(text); return s.tracks.find(has) || null; };
+const flat = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const mentions = (text) => { const l = ` ${flat(text)} `; return (t) => flat(t.title).length > 1 && l.includes(` ${flat(t.title)} `); };
+
 /** Di che brano parla: il titolo nel testo, altrimenti il brano più recente di quella persona. */
 export function trackFor(s, who, text) {
-  const low = ` ${String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
-  const has = (t) => t.title.length > 1 && low.includes(` ${t.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `);
+  const has = mentions(text);
   const own = s.tracks.filter((t) => same(t.artist, who));
   return own.find(has) || s.tracks.find(has) || [...own].sort((a, b) => b.createdAt - a.createdAt)[0] || null;
 }
@@ -63,7 +68,7 @@ export function askFrom(s, m, now = Date.now()) {
   // «ti mando le voci domani»: tocca a chi scrive, non a te
   const type = isPromise(m.text) && !isAsk(m.text) ? 'promise' : isAsk(m.text) || said ? 'ask' : 'note';
   const track = (m.trackId && s.tracks.find((t) => t.id === m.trackId)) || trackFor(s, m.who, m.text);
-  return { type, what, due, said, past, min: min || TYPICAL[kind], guess: !min, kind, trackId: track?.id || null };
+  return { type, what, due, said, past, min: min || usualMin(s, what, kind) || TYPICAL[kind], guess: !min, kind, trackId: track?.id || null };
 }
 
 /** Testo incollato → [{ who, text, at }]. Le righe copiate da WhatsApp portano nome e ora; messaggi vicini della stessa persona diventano uno solo. */

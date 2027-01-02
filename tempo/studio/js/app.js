@@ -16,7 +16,8 @@ import { icon } from './icons.js';
 import { cover } from './covers.js';
 import { C, stageNum } from './copy.js';
 import { createBoard } from './board.js';
-import { fmtMin, isMine } from './plan.js';
+import { fmtMin, isMine, fixedOn } from './plan.js';
+import { schedule, slotsOf } from './orari.js';
 
 const S = load();
 if (/[?&]demo\b/.test(location.search) && !S.tracks.length) Object.assign(S, demoState());
@@ -33,6 +34,7 @@ function commit(label, fn) {
   snapshot(S, label);
   hideToast(); // «annulla» vale solo per l'ultima modifica: quello vecchio sparisce
   const r = fn();
+  S.slots = slotsOf(schedule(S, Date.now())); // dove ho messo ogni cosa: la prossima volta non rimescolo
   save(S);
   render();
   return r;
@@ -41,7 +43,9 @@ function commit(label, fn) {
 function route() {
   if (/^#\/cal\/?$/.test(location.hash)) return { name: 'cal' };
   if (/^#\/brani\/?$/.test(location.hash)) return { name: 'lib' };
-  if (/^#\/(settimana|persone)\/?$/.test(location.hash)) return { name: location.hash.match(/\w+/)[0], board: true };
+  if (/^#\/persone\/?$/.test(location.hash)) return { name: 'persone', board: true };
+  const g = location.hash.match(/^#\/g\/(\d{4}-\d\d-\d\d)$/);
+  if (g && g[1] >= dateKey(Date.now()) && dateKey(Date.parse(`${g[1]}T12:00`)) === g[1]) return { name: 'giorno', arg: g[1], board: true };
   const p = location.hash.match(/^#\/persone\/(.+)$/);
   if (p) { try { return { name: 'persona', arg: decodeURIComponent(p[1]), board: true }; } catch { return { name: 'persone', board: true }; } }
   const m = location.hash.match(/^#\/(t|ok|s)\/(.+)$/);
@@ -77,7 +81,7 @@ function render() {
   else if (r.name === 'ok') $app.append(artistView(r.arg));
   else if (r.name === 's') $app.append(snapView(r.arg));
   else if (r.name === 'cal') $app.append(calendarView(), tabbar('cal'));
-  else if (r.name === 'lib') $app.append(...homeView(), tabbar('lib'));
+  else if (r.name === 'lib') $app.append(...homeView(), tabbar(''));
   else $app.append(board.view(r), tabbar('oggi'));
   renderPlayer();
   board.settle();
@@ -178,16 +182,16 @@ function avatarStack(collab, { onclick, label, big = 46 } = {}) {
 /** Testata minima di home e calendario: solo gli avatar, in alto a destra. */
 const topbarR = (kid) => h('header', { class: 'topbar-r' }, kid);
 
-// ---------------------------------------------------------------- barra in basso: brani, calendario, +
+// ---------------------------------------------------------------- i soli comandi: a sinistra board e calendario, a destra +
 function tabbar(active) {
   const tab = (key, hash, ic, label) => h('a', { class: `tab${active === key ? ' on' : ''}`, href: hash, 'aria-current': active === key ? 'page' : null, 'aria-label': label, title: label }, icon(active === key ? `${ic}Fill` : ic, 24), h('span', {}, label));
   return h('nav', { class: 'tabbar', 'aria-label': 'sezioni' },
-    h('div', { class: 'tabs glass' }, tab('oggi', '#/', 'board', 'board'), tab('lib', '#/brani', 'card', C.library), tab('cal', '#/cal', 'grid', C.calendar)),
-    h('button', { class: 'tab-add glass', onclick: active === 'oggi' ? () => board.openTask({}) : openNewTrack, 'aria-label': active === 'oggi' ? C.promise : C.newTrack, title: active === 'oggi' ? C.promise : C.newTrack },
+    h('div', { class: 'tabs glass' }, tab('oggi', '#/', 'board', 'board'), tab('cal', '#/cal', 'grid', C.calendar)),
+    h('button', { class: 'tab-add glass', onclick: active ? () => board.openSay() : openNewTrack, 'aria-label': active ? C.promise : C.newTrack, title: active ? C.promise : C.newTrack },
       icon('plus', 26)));
 }
 
-// ---------------------------------------------------------------- calendario delle uscite
+// ---------------------------------------------------------------- calendario generale: tutto il mese, ogni giorno apre la sua board
 const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
 
 function calendarView() {
@@ -198,6 +202,8 @@ function calendarView() {
   const today = dateKey(Date.now());
   const rel = releasesIn(S, y, m);
   const dues = duesIn(S, y, m);
+  const ts = Date.now();
+  const sch = schedule(S, ts, { days: 62 });
   const lead = (new Date(y, m, 1).getDay() + 6) % 7; // lunedì per primo
   const days = new Date(y, m + 1, 0).getDate();
   const cells = [];
@@ -206,14 +212,19 @@ function calendarView() {
     const key = `${y}-${pad2(m + 1)}-${pad2(d)}`;
     const out = rel.filter((t) => t.release === key);
     const due = dues.filter((k) => k.due === key);
-    const label = [`${d} ${MONTHS[m]}`, out.length && `${count(out.length)} uscite: ${out.map((t) => t.title).join(', ')}`, due.length && `${count(due.length)} scadenze`].filter(Boolean).join('. ');
-    cells.push(h(out.length || due.length ? 'button' : 'span', {
-      class: `day${out.length ? ' has-out' : ''}${key === today ? ' today' : ''}${key < today ? ' past' : ''}`,
-      'aria-label': label, onclick: out.length || due.length ? () => openDay(key) : null,
+    const plan = (sch.days.get(key) || (key > today ? fixedOn(S, key) : [])).filter((b) => b.type !== 'week');
+    const gone = key <= today ? S.tasks.filter((k) => k.done && k.doneAt && dateKey(k.doneAt) === key).length : 0;
+    const load = plan.reduce((a, b) => a + b.end - b.start, 0);
+    const label = [`${d} ${MONTHS[m]}`, plan.length && `${count(plan.length)} impegni, ${fmtMin(load)}`, gone && `${count(gone)} fatte`, out.length && `${count(out.length)} uscite: ${out.map((t) => t.title).join(', ')}`, due.length && `${count(due.length)} scadenze`].filter(Boolean).join('. ');
+    const open = key >= today ? () => go(key === today ? '#/' : `#/g/${key}`) : out.length || due.length || gone ? () => openDay(key) : null;
+    cells.push(h(open ? 'button' : 'span', {
+      class: `day${out.length ? ' has-out' : ''}${key === today ? ' today' : ''}${key < today ? ' past' : ''}`, 'aria-label': label, onclick: open,
     },
     out.length ? h('span', { class: 'day-cover' }, cover(out[0].id)) : null,
     h('span', { class: 'day-n mono' }, String(d)),
     out.length > 1 ? h('span', { class: 'day-more mono' }, `+${out.length - 1}`) : null,
+    // la barra è lunga quanto il lavoro di quel giorno: otto ore la riempiono
+    load ? h('span', { class: 'day-load', style: `--q:${Math.min(100, Math.max(14, Math.round(load / 4.8)))}%`, 'aria-hidden': 'true' }, h('i', {})) : null,
     due.length ? h('span', { class: 'day-dot', 'aria-hidden': 'true' }) : null));
   }
   const undated = S.tracks.filter((t) => !t.release);
@@ -229,7 +240,7 @@ function calendarView() {
     h('div', { class: 'weekdays mono', 'aria-hidden': 'true' }, ['l', 'm', 'm', 'g', 'v', 's', 'd'].map((d) => h('span', {}, d))),
     h('div', { class: 'month', role: 'group', 'aria-label': `${MONTHS[m]} ${y}` }, cells),
     rel.length ? h('ul', { class: 'rel-list' }, rel.map((t) => relRow(t, () => go(`#/t/${t.id}`), fmtDay(new Date(t.release + 'T12:00').getTime())))) : null,
-    undated.length ? block('', 'senza data', [
+    undated.length ? block('', 'brani senza uscita', [
       h('ul', { class: 'rel-list' }, undated.map((t) => relRow(t, () => openRelease(t), '+ data'))),
     ]) : null);
 }
@@ -245,12 +256,15 @@ function relRow(t, onclick, side) {
 function openDay(key) {
   const out = S.tracks.filter((t) => t.release === key);
   const due = S.tasks.filter((k) => !k.done && k.due === key);
+  const gone = S.tasks.filter((k) => k.done && k.doneAt && dateKey(k.doneAt) === key);
   sheet(fmtDue(key), [
     out.length ? h('p', { class: 'lab mono' }, 'escono') : null,
     out.length ? h('ul', { class: 'rel-list' }, out.map((t) => relRow(t, () => { closeSheets(true); go(`#/t/${t.id}`); }, 'apri'))) : null,
     due.length ? h('p', { class: 'lab mono' }, 'scadenze') : null,
     due.length ? h('ul', { class: 'tasks' }, due.map((k) => h('li', { class: 'task solo' },
-      h('button', { class: 'task-main', onclick: () => board.openTask({ id: k.id }), 'aria-label': `${k.what}. cambia` }, h('span', { class: 'task-who mono' }, '→ ', isMine(S, k) ? 'tu' : k.who, ' · ', trackOf(S, k.trackId)?.title || ''), h('span', { class: 'task-what' }, k.what))))) : null,
+      h('button', { class: 'task-main', onclick: () => board.openTask({ id: k.id }), 'aria-label': `${k.what}. cambia` }, h('span', { class: 'task-who mono' }, '→ ', [isMine(S, k) ? 'tu' : k.who, trackOf(S, k.trackId)?.title].filter(Boolean).join(' · ')), h('span', { class: 'task-what' }, k.what))))) : null,
+    gone.length ? h('p', { class: 'lab mono' }, 'fatte') : null,
+    board.doneList(gone),
   ]);
 }
 
@@ -874,6 +888,7 @@ function openSettings() {
     h('div', { class: 'profile' }, avatar(S.me.name, { me: true, size: 64 }),
       h('div', {}, h('b', {}, S.me.name || 'tu'), h('span', { class: 'mono muted' }, `${count(S.tracks.length)} brani · ${count(people.length)} collaboratori`))),
     people.length ? h('ul', { class: 'people' }, people.map((p) => h('li', {}, avatar(p.name, { size: 28 }), h('span', {}, p.name), h('span', { class: 'mono muted' }, `${count(p.tracks)} brani`)))) : null,
+    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => { closeSheets(); go('#/brani'); } }, C.library), h('button', { class: 'btn', onclick: () => { closeSheets(); go('#/persone'); } }, 'persone'), h('button', { class: 'btn', onclick: () => board.openHabits() }, 'le tue abitudini')),
     h('label', { class: 'lab mono' }, '01 tu'), name,
     h('label', { class: 'lab mono' }, '02 il tuo whatsapp · dove arrivano gli ok'), phone,
     h('label', { class: 'lab mono' }, '03 ai · facoltativa, legge solo testo'), preset, base, model, key,

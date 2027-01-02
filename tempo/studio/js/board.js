@@ -1,9 +1,9 @@
-// La board: al centro ciò che stai facendo, intorno il resto diviso per vicinanza. Si sposta a mano o dal foglio.
-// Qui c'è solo l'interfaccia: i conti stanno in plan.js e people.js, i posti in layout.js, l'aspetto delle carte in cards.js, le modifiche in store.js.
-import { trackOf, addTrack, addTask, updateTask, deleteTask, startTask, stopTask, toggleTask, setHours, addMsgs, closeMsg } from './store.js';
+// La board: la tua giornata in carte. Al centro ciò che stai facendo, sopra il già fatto, sotto ciò che viene dopo. Ogni carta è alta quanto dura.
+// Qui c'è solo l'interfaccia: gli orari li decide orari.js, le abitudini habits.js, le parole intake.js, i conti plan.js e people.js, i posti in layout.js, l'aspetto delle carte in cards.js, le modifiche in store.js.
+import { trackOf, addTrack, addTask, updateTask, deleteTask, startTask, stopTask, toggleTask, setHours, addMsgs, closeMsg, setDay, dropFixed, forget } from './store.js';
 import {
   KINDS, TYPICAL, DAY_MAX, NEW, addDays, dowOf, isMine, kindOf, minutesFrom, nameFrom, fmtMin, spentOf, leftOf, setOn, freeOn,
-  check, verdict, verdictText, hurt, late, firstFit, bestMove, zones, nextUp, queue,
+  check, verdict, verdictText, hurt, late, firstFit, bestMove, queue, fixedOn, pastFixed,
 } from './plan.js';
 import { h, dateKey } from './util.js';
 import { dueFrom, parseChat } from './chat.js';
@@ -11,9 +11,12 @@ import { waLink } from './share.js';
 import { cover } from './covers.js';
 import { icon } from './icons.js';
 import { C } from './copy.js';
+import { schedule, nextOf, clashOf } from './orari.js';
+import { learned, WINDOWS } from './habits.js';
+import { understand, applyActs, clock } from './intake.js';
 import { people, askFrom, readPaste, keyOf } from './people.js';
 import { place } from './layout.js';
-import { card, face, orb, dots, skinOf } from './cards.js';
+import { card, face, orb, dots, skinOf, skinFor } from './cards.js';
 
 const WD = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
 const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
@@ -36,100 +39,113 @@ const dayShort = (key) => (key === today() ? 'oggi' : key === addDays(today(), 1
 export function createBoard(ctx) {
   const { S, commit, sheet, closeSheets, toast, hideToast, go } = ctx;
   const titleOf = (k) => trackOf(S, k.trackId)?.title || '';
-  const artistOf = (k) => trackOf(S, k.trackId)?.artist || '';
+  const artistOf = (k) => k.per || trackOf(S, k.trackId)?.artist || '';
+  const about = (k) => titleOf(k) || k.what; // di cosa si parla, quando scrivi a qualcuno
+  const span = (b) => `${clock(b.start)}–${clock(b.end)}`;
+  const many = (n, one, more) => (n === 1 ? one : `${n} ${more}`);
+  let sch = null; // gli orari, calcolati a ogni disegno
   const nameList = (ids) => { const l = ids.map((id) => S.tasks.find((k) => k.id === id)?.what).filter(Boolean); return l.length > 2 ? `«${l[0]}» e altre ${l.length - 1}` : l.map((x) => `«${x}»`).join(' e '); };
   const push = (n) => (n > 1 ? 'non ci stanno più' : 'non ci sta più');
 
   // ---------------------------------------------------------------- viste
-  // tre modi di guardare le stesse carte: oggi (intorno a ciò che fai), settimana (ogni giorno un posto), persone
+  // una sola superficie: la giornata. Un altro giorno si apre dal calendario, una persona dalla sua faccia
   let at = { name: 'oggi' };
   const listOf = (route) => (route.name === 'persona' ? people(S).find((p) => p.key === keyOf(route.arg)) : null);
+  const dayAt = () => (at.name === 'giorno' ? at.arg : today());
+  /** Gli orari fino al giorno che stai guardando. */
+  const planTo = (key, now) => schedule(S, now, { days: Math.min(62, Math.max(14, Math.round((Date.parse(key) - Date.parse(today())) / 864e5) + 1)) });
 
   function view(route = { name: 'oggi' }) {
-    at = route;
+    at = route.name === 'giorno' && route.arg === today() ? { name: 'oggi' } : route;
     const now = Date.now();
-    const who = listOf(route);
-    const kids = route.name === 'settimana' ? weekKids(now) : route.name === 'persone' ? peopleKids() : route.name === 'persona' ? personKids(who, now) : todayKids(now);
-    const field = h('div', { class: `surface f-${route.name}`, tabindex: 0, role: 'region', 'aria-label': `board: ${who?.name || route.name}. scorri in ogni direzione` }, h('div', { class: 'canvas' }, kids));
+    sch = planTo(dayAt(), now);
+    const who = listOf(at);
+    const kids = at.name === 'persone' ? peopleKids() : at.name === 'persona' ? personKids(who, now) : at.name === 'giorno' ? dayKids(at.arg, now) : todayKids(now);
+    const field = h('div', { class: `surface f-${at.name}`, tabindex: 0, role: 'region', 'aria-label': `board: ${who?.name || (at.name === 'giorno' ? dayName(at.arg) : at.name)}. scorri in ogni direzione` }, h('div', { class: 'canvas' }, kids));
     pan(field);
     field.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(home); }, { passive: true });
-    return h('main', { class: 'board' }, header(route, who, now), field,
+    return h('main', { class: 'board' }, header(at, who, now), field,
       h('button', { class: 'recenter glass round', hidden: true, 'aria-label': 'torna al centro', title: 'torna al centro', onclick: () => center(true) }, icon('target', 22)));
   }
 
+  /** In alto a sinistra le persone che ti hanno chiesto qualcosa, a destra tu. Sotto, il giorno. */
   function header(route, who, now) {
-    const t = today();
-    const mine = queue(S, now).filter((k) => k.day === t);
-    const load = mine.reduce((a, k) => a + (leftOf(S, k, now) || 0), 0);
-    const tab = (name, n) => {
-      const on = route.name === name || (name === 'persone' && route.name === 'persona');
-      return h('a', { class: `lens${on ? ' on' : ''}`, href: name === 'oggi' ? '#/' : `#/${name}`, 'aria-current': on ? 'page' : null, onclick: () => { if (route.name === name) center(true); } }, name, on && n ? h('small', {}, String(n)) : null, name === 'persone' && !on && openMsgs().length ? h('span', { class: 'dot-new' }, h('span', { class: 'sr' }, 'messaggi nuovi')) : null);
-    };
-    const d = new Date(now);
+    const key = dayAt();
+    const isDay = route.name === 'oggi' || route.name === 'giorno';
+    const load = (sch.days.get(key) || []).reduce((a, b) => a + (b.type === 'week' ? 0 : b.end - b.start), 0);
+    const d = new Date(`${key}T12:00`);
+    const date = `${WD[d.getDay()]} ${d.getDate()}${key.slice(0, 7) === today().slice(0, 7) ? '' : ` ${MONTHS[d.getMonth()]}`}`;
+    const free = `${setOn(S, key) ? `${fmtMin(freeOn(S, key, now))} libere` : 'chiuso'}${load ? ` · ${fmtMin(load)} da fare` : ''}`;
+    const all = people(S).filter((p) => p.open.length || p.owe.length);
+    const room = matchMedia('(min-width: 700px)').matches ? 7 : 4;
+    const shown = all.length > room ? all.slice(0, room - 1) : all;
     return h('header', { class: 'bhead' },
       h('div', { class: 'bhead-top' },
-        h('button', { class: 'bhead-hours', onclick: openHours, dataset: { f: 'hours' }, 'aria-label': `${WD[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}. ${fmtMin(freeOn(S, t, now))} libere, ${fmtMin(load)} da fare. correggi le ore` },
-          h('span', {}, `${WD[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`),
-          h('span', { class: 'soft' }, setOn(S, t) ? `${fmtMin(freeOn(S, t, now))} libere` : 'oggi chiuso', load ? ` · ${fmtMin(load)} da fare` : '')),
-        h('button', { class: 'bhead-me', onclick: ctx.openSettings, 'aria-label': 'profilo e impostazioni' }, face(S.me.name, 46))),
-      h('h1', { class: 'sr' }, who?.name || route.name),
-      h('nav', { class: 'lenses', 'aria-label': 'viste della board' }, tab('oggi', mine.length), tab('settimana', 0), tab('persone', route.name === 'persone' ? people(S).length : 0)));
+        h('nav', { class: 'bhead-faces', 'aria-label': 'chi ti ha chiesto qualcosa' },
+          shown.map((p) => h('a', { class: `bface${who?.key === p.key ? ' on' : ''}`, href: who?.key === p.key ? '#/' : `#/persone/${encodeURIComponent(p.key)}`, dataset: { f: `face-${p.key}` }, title: p.name, 'aria-label': `${p.name}: ${[p.open.length ? many(p.open.length, 'un messaggio nuovo', 'messaggi nuovi') : null, p.owe.length ? many(p.owe.length, 'un impegno', 'impegni') : null].filter(Boolean).join(', ')}` }, face(p.name, 46), p.open.length ? h('span', { class: 'dot-new' }) : null)),
+          all.length > shown.length ? h('a', { class: 'bface more', href: '#/persone', 'aria-label': `tutte le persone, altre ${all.length - shown.length}` }, `+${all.length - shown.length}`) : null),
+        h('button', { class: 'bhead-me', onclick: ctx.openSettings, 'aria-label': 'profilo, brani e impostazioni' }, face(S.me.name, 46))),
+      isDay ? h('button', { class: 'bhead-day', onclick: openHours, dataset: { f: 'hours' }, 'aria-label': `${date}. ${free}. correggi le ore` }, h('h1', {}, date), h('span', { class: 'soft' }, free))
+        : h('div', { class: 'bhead-day' }, h('h1', {}, who?.name || 'persone')));
   }
 
-  /** Le carte di oggi, dalla più vicina al centro alla più lontana. */
+  const week = (key) => (sch.days.get(key) || fixedOn(S, key)).filter((b) => b.type === 'week');
+  const real = (id) => S.tasks.find((k) => k.id === id);
+  /** I blocchi di un giorno con la loro cosa. Una cosa lunga può averne più d'uno. */
+  const rows = (key) => (sch.days.get(key) || fixedOn(S, key)).filter((b) => b.type !== 'week').map((b) => ({ b, k: real(b.id) })).filter((x) => x.k);
+  const others = () => S.tasks.filter((k) => !k.done && !isMine(S, k)).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.at - b.at);
+  const release = (key) => S.tracks.filter((t) => t.release === key).map((t) => card('mini', { skin: skinOf(S, t.id), sq: 36, data: { id: `r-${t.id}` } }, whoRow(t.artist, 'esce', null), h('a', { class: 'card-title card-open', href: `#/t/${t.id}` }, t.title)));
+
+  /** Oggi: sopra ciò che è andato, al centro adesso, sotto il resto della giornata e poi i giorni dopo. */
   function todayKids(now) {
     const c = check(S, now);
-    const run = S.now && S.tasks.find((k) => k.id === S.now.id);
-    const k0 = run || nextUp(S, now);
+    const t = today();
+    const soon = addDays(t, 1);
+    const next = nextOf(S, sch);
     const msgs = openMsgs();
-    const all = queue(S, now);
-    const rest = all.filter((k) => k !== k0 && k.id !== k0?.id);
-    const z = zones(S, now);
-    const far = addDays(today(), 7);
-    const soon = addDays(today(), 1);
+    const wait = others();
+    const mine = rows(t).filter((x) => x.b !== next?.b);
+    const later = [...sch.first].filter(([id, b]) => b.day > t && b.type !== 'week' && id !== next?.k.id).sort(([, a], [, b]) => a.day.localeCompare(b.day) || a.start - b.start).map(([id, b]) => ({ k: real(id), b }));
+    const beyond = S.tasks.filter((k) => !k.done && isMine(S, k) && k.day > addDays(t, 13)).length;
+    const gone = S.tasks.filter((k) => k.done && k.doneAt && dateKey(k.doneAt) === t).sort((a, b) => b.doneAt - a.doneAt);
+    const past = pastFixed(S, now).filter((k) => k.id !== next?.k.id);
     const bad = late(S, now);
-    if (!k0 && !msgs.length && !z.altri.length) return [startCard(), S.tasks.some((k) => k.done) ? doneCard() : null];
+    const anyDone = S.tasks.some((k) => k.done);
+    if (!next && !beyond && !msgs.length && !wait.length && !past.length && !gone.length) return [startCard(), ...week(t).map(weekCard), anyDone ? doneCard() : null];
     return [
-      k0 ? focal(S.tasks.find((k) => k.id === k0.id), c.get(k0.id), now) : calmCard(),
-      bad.length ? lateCard(bad, now) : null,
-      msgs.slice(0, 4).map((m) => msgCard(m, now)),
+      next ? focal(next.k, next.b, c.get(next.k.id), now) : calmCard(),
+      msgs.slice(0, 4).map((m) => mid(msgCard(m, now))),
+      bad.length ? mid(lateCard(bad, now)) : null,
+      past.map((k) => askedCard(k)),
+      gone.slice(0, 4).map(goneCard),
       msgs.length > 4 ? moreCard(msgs.length - 4) : null,
-      rest.filter((k) => k.day <= soon).map((k) => taskCard(k, c.get(k.id), now)),
-      z.altri.filter((k) => k.due && k.due <= soon).map((k) => taskCard(k, null, now)),
-      S.hours.set || !all.length ? null : hoursCard(),
-      rest.filter((k) => k.day > soon && k.day <= far).map((k) => taskCard(k, c.get(k.id), now)),
-      z.altri.filter((k) => !k.due || k.due > soon).map((k) => taskCard(k, null, now, 'mini')),
-      z.senza.filter((k) => k.id !== k0?.id).map((k) => taskCard(k, null, now, 'mini')),
-      rest.filter((k) => k.day > far).map((k) => taskCard(k, c.get(k.id), now, 'mini')),
-      pasteCard(), S.tasks.some((k) => k.done) ? doneCard() : null];
+      [...mine.map(({ b, k }, i) => ({ at: b.start, e: () => taskCard(k, c.get(k.id), now, { b, i }) })), ...week(t).map((b) => ({ at: b.start, e: () => weekCard(b) }))].sort((a, b) => a.at - b.at).map((x) => x.e()),
+      release(t),
+      wait.filter((k) => k.due && k.due <= soon).map((k) => taskCard(k, null, now)),
+      S.hours.set || !next ? null : hoursCard(),
+      later.slice(0, 12).map(({ k, b }) => taskCard(k, c.get(k.id), now, { b, size: 'mini' })),
+      wait.filter((k) => !k.due || k.due > soon).map((k) => taskCard(k, null, now, { size: 'mini' })),
+      sch.lost.filter((k) => !sch.first.has(k.id) && k.id !== next?.k.id).map((k) => taskCard(real(k.id), c.get(k.id), now, { size: 'mini' })),
+      later.length > 12 || beyond ? smallCard('i-later', 'grid', many(Math.max(0, later.length - 12) + beyond, 'un’altra più avanti', 'altre più avanti'), () => go('#/cal')) : null,
+      anyDone ? doneCard() : null];
   }
 
-  /** La settimana: ogni giorno è un posto, le carte stanno dove scadono. */
-  function weekKids(now) {
+  /** Un altro giorno: le sue ore, cosa scade, cosa aspetti, cosa esce. */
+  function dayKids(key, now) {
     const c = check(S, now);
-    const t = today();
-    const q = queue(S, now);
-    const others = S.tasks.filter((k) => !k.done && !isMine(S, k));
-    const isle = (key, title, sub, list, data) => h('section', { class: `isle${key === t ? ' is-today' : ''}`, 'aria-label': title.join(' '), dataset: data },
-      h('header', {}, h('h2', {}, title[0], title[1] ? h('small', {}, title[1]) : null), data.day ? h('button', { class: 'isle-hours', onclick: openHours, dataset: { f: `h-${key}` }, 'aria-label': `${title.join(' ')}: ${sub}. correggi le ore` }, sub) : h('p', {}, sub)),
-      list.map((k) => taskCard(k, c.get(k.id), now, 'mini')),
-      list.length || !data.day ? null : h('p', { class: 'isle-empty' }, setOn(S, key) ? 'libero' : 'chiuso'));
-    const days = Array.from({ length: 7 }, (_, i) => addDays(t, i)).map((d) => {
-      const list = [...q.filter((k) => k.day === d), ...others.filter((k) => k.due && (k.due < t ? t : k.due) === d)];
-      const load = q.filter((k) => k.day === d).reduce((a, k) => a + (leftOf(S, k, now) || 0), 0);
-      return isle(d, [d === t ? 'oggi' : d === addDays(t, 1) ? 'domani' : WD[dowOf(d)], d.slice(8).replace(/^0/, '')], `${setOn(S, d) ? `${fmtMin(freeOn(S, d, now))} libere` : 'chiuso'}${load ? ` · ${fmtMin(load)} da fare` : ''}`, list, { day: d });
-    });
-    const last = addDays(t, 6);
-    const dopo = [...q.filter((k) => k.day > last), ...others.filter((k) => k.due > last)];
-    const senza = S.tasks.filter((k) => !k.done && !k.due);
-    return [...days,
-      dopo.length ? isle('dopo', ['più avanti'], dopo.length === 1 ? 'una cosa' : `${dopo.length} cose`, dopo, { pick: 1 }) : null,
-      isle('senza', ['senza data'], senza.length === 1 ? 'una cosa' : senza.length ? `${senza.length} cose` : 'lascia qui per togliere la data', senza, { none: 1, ...(senza.length ? {} : { empty: 1 }) })];
+    const list = rows(key);
+    const ids = new Set(list.map((x) => x.k.id));
+    const due = S.tasks.filter((k) => !k.done && k.due === key && !ids.has(k.id));
+    const kids = [
+      ...[...list.map(({ b, k }, i) => ({ at: b.start, e: () => taskCard(k, c.get(k.id), now, { b, i }) })), ...week(key).map((b) => ({ at: b.start, e: () => weekCard(b) }))].sort((a, b) => a.at - b.at).map((x) => x.e()),
+      ...release(key),
+      ...due.map((k) => taskCard(k, c.get(k.id), now, { b: sch.first.get(k.id), size: 'mini' }))];
+    return kids.length ? kids : [infoCard('i-free', setOn(S, key) ? 'giorno libero' : 'giorno chiuso', 'qui non c’è ancora niente.', [h('button', { class: 'cta', onclick: () => openSay() }, 'aggiungi')], 'focal')];
   }
 
   function peopleKids() {
     const list = people(S);
-    if (!list.length) return [card('info', { data: { id: 'p0' } }, h('h2', { class: 'card-title' }, 'ancora nessuno'), h('p', {}, 'le persone arrivano da «con chi» nei brani, dalle cose che aspetti e dai messaggi che incolli.'), h('div', { class: 'card-acts' }, h('button', { class: 'cta', onclick: () => openPaste() }, 'incolla un messaggio')))];
+    if (!list.length) return [card('info', { data: { id: 'p0' } }, h('h2', { class: 'card-title' }, 'ancora nessuno'), h('p', {}, 'le persone arrivano dai messaggi che incolli, dalle cose che aspetti e da «con chi» nei brani.'), h('div', { class: 'card-acts' }, h('button', { class: 'cta', onclick: () => openPaste() }, 'incolla un messaggio')))];
     return list.map((p) => {
       const line = [p.open.length ? (p.open.length === 1 ? 'un messaggio' : `${p.open.length} messaggi`) : null, p.owe.length ? `devi ${p.owe.length === 1 ? 'una cosa' : `${p.owe.length} cose`}` : null, p.wait.length ? `aspetti ${p.wait.length === 1 ? 'una cosa' : `${p.wait.length} cose`}` : null].filter(Boolean);
       const next = p.owe[0] || p.wait[0];
@@ -154,7 +170,7 @@ export function createBoard(ctx) {
         p.tracks.length ? h('ul', { class: 'person-tracks' }, p.tracks.slice(0, 5).map((t) => h('li', {}, h('a', { href: `#/t/${t.id}` }, t.title)))) : null,
         h('div', { class: 'card-acts' }, h('button', { class: 'cta', onclick: () => openPaste(p.name) }, 'ti ha scritto?'), h('button', { class: 'cta soft-cta', onclick: () => openWa(`ciao ${first(p.name)}, `) }, 'scrivi'))),
       p.open.map((m) => msgCard(m, now)),
-      p.owe.map((k) => taskCard(k, c.get(k.id), now)),
+      p.owe.map((k) => taskCard(k, c.get(k.id), now, { b: sch.first.get(k.id) })),
       p.wait.map((k) => taskCard(k, null, now)),
       p.msgs.filter((m) => m.state === 'done').slice(0, 3).map((m) => card('mini said', { data: { id: m.id } }, h('p', { class: 'card-sub' }, `ha scritto, ${dayName(dateKey(m.at))}`), h('p', { class: 'said-t' }, m.text)))];
   }
@@ -171,50 +187,78 @@ export function createBoard(ctx) {
   }
   const round = (ic, label, fn, cls = '') => h('button', { class: `round-btn ${cls}`, 'aria-label': label, title: label, onclick: fn }, icon(ic, 19));
   const whenOf = (k) => (!k.due ? 'senza data' : k.due < today() ? `era per ${dayName(k.due)}` : dayName(k.due));
+  /** Quando la fai: l'ora, e il giorno se non è quello che stai guardando. */
+  const timeOf = (k, b) => (b ? `${b.day === dayAt() && (at.name === 'oggi' || at.name === 'giorno') ? '' : `${dayName(b.day)} `}${span(b)}` : whenOf(k));
   const openCard = (el, id) => (e) => { if (el().dataset.moved) { delete el().dataset.moved; e.preventDefault(); return; } openTask({ id }); };
+  /** La carta è alta quanto dura. Fino a un'ora è una striscia, poi cresce; oltre le 4 ore non cresce più. */
+  const SMALL = 60;
+  const tall = (min) => Math.round((min <= SMALL ? 84 : 120) + Math.min(240, min) * 1.1);
+  const mid = (el) => { el.dataset.mid = '1'; return el; };
+  const side = (el, v) => { el.dataset.side = v; return el; };
 
-  function taskCard(k, r, now, size = '') {
+  function taskCard(k, r, now, { b = null, size: want = '', i = null } = {}) {
     const mine = isMine(S, k);
     const v = mine ? verdict(r) : null;
     const over = k.due && k.due < today();
     const running = S.now?.id === k.id;
-    const dur = mine ? (k.min == null ? null : fmtMin(leftOf(S, k, now))) : null;
-    const state = running ? 'in corso' : !mine ? (over ? 'in ritardo' : 'lo aspetti') : k.min == null ? 'quanto dura?' : k.due ? verdictText(r) : 'senza data';
+    const min = b ? b.end - b.start : 0;
+    const size = want || (b && min <= SMALL ? 'mini' : '');
+    const dur = !mine ? null : k.min == null ? null : fmtMin(b && !want ? min : leftOf(S, k, now));
+    const state = running ? 'in corso' : !mine ? (over ? 'in ritardo' : 'lo aspetti') : k.start != null ? 'appuntamento' : k.min == null ? 'quanto dura?' : v === 'no' ? verdictText(r) : k.due && k.due !== b?.day ? (over ? whenOf(k) : `entro ${dayName(k.due)}`) : k.due ? verdictText(r) : 'quando puoi';
     const name = personOf(k);
     let el = null;
     const self = () => el;
-    const title = h('button', { class: 'card-title card-open', dataset: { f: `t-${k.id}` }, 'aria-label': `${[k.what, titleOf(k), mine ? null : `lo aspetti da ${k.who}`, whenOf(k), dur, k.due && mine ? state : null].filter(Boolean).join(', ')}. apri`, onclick: openCard(self, k.id) }, k.what);
-    const sub = h('p', { class: 'card-sub' }, [whenOf(k), dur].filter(Boolean).join(' · '));
+    const time = !mine ? whenOf(k) : b && want ? `${dayName(b.day)} ${clock(b.start)}` : timeOf(k, b);
+    const part = b && sch.first.get(k.id) !== b;
+    const title = h('button', { class: 'card-title card-open', dataset: { f: `t-${k.id}${part ? `~${b.start}` : ''}` }, 'aria-label': `${[k.what, titleOf(k), mine ? null : `lo aspetti da ${k.who}`, time, dur, mine ? state : null].filter(Boolean).join(', ')}. apri`, onclick: openCard(self, k.id) }, k.what);
+    const sub = h('p', { class: 'card-sub' }, b && mine ? h('b', {}, time) : time, dur ? ` · ${dur}` : null);
     const act = mine ? round('check', `segna fatto: ${k.what}`, () => finish(k.id), 'b-check') : round('chat', `chiedi a ${k.who}`, () => remind(k), 'b-ask');
     const pill = h('span', { class: `pill v-${v || 'x'}` }, state);
-    el = card(`job ${size || 'mid'}${mine ? '' : ' theirs'}${v === 'no' || over ? ' no' : ''}`, { skin: skinOf(S, k.trackId), sq: size ? 36 : 46, data: { id: k.id } },
-      whoRow(name, titleOf(k), act),
-      size ? [title, h('div', { class: 'mini-foot' }, sub, v === 'no' || v === 'pelo' || !mine || k.min == null || running ? pill : null)]
+    el = card(`job ${size || 'mid'}${mine ? '' : ' theirs'}${v === 'no' || over ? ' no' : ''}`, { skin: skinFor(S, k), sq: size ? 36 : 46, data: { id: part ? `${k.id}~${b.day}~${b.start}` : k.id } },
+      whoRow(name, titleOf(k) || (part ? 'continua' : ''), act),
+      size ? [title, h('div', { class: 'mini-foot' }, sub, v === 'no' || v === 'pelo' || !mine || k.min == null || running || (k.due && b && k.due !== b.day) ? pill : null)]
         : [h('div', { class: 'mid-row' }, orb(k.kind), h('div', { class: 'mid-t' }, title, sub)),
           h('div', { class: 'card-foot' }, h('div', { class: 'foot-l' }, h('span', { class: 'foot-lab' }, 'stato'), pill),
             mine && !running ? round('play', `inizia: ${k.what}`, () => begin(k.id), 'b-play') : mine ? null : round('check', `arrivato: ${k.what}`, () => finish(k.id), 'b-check'))]);
+    if (b && !want) el.style.setProperty('--tall', `${tall(min)}px`);
+    if (i != null) side(el, 'down');
     drag(el, k);
     return el;
   }
 
   /** La carta al centro: ciò che stai facendo, o la prossima. */
-  function focal(k, r, now) {
+  function focal(k, b, r, now) {
     const run = S.now?.id === k.id;
     const v = verdict(r);
     let el = null;
     const self = () => el;
-    el = card(`focal job${run ? ' run' : ''}${v === 'no' ? ' no' : ''}`, { skin: skinOf(S, k.trackId), sq: 52, data: { id: k.id, now: 1 } },
+    const min = b ? b.end - b.start : leftOf(S, k, now);
+    el = card(`focal job${run ? ' run' : ''}${v === 'no' ? ' no' : ''}`, { skin: skinFor(S, k), sq: 52, data: { id: k.id, now: 1 } },
       whoRow(artistOf(k), titleOf(k), round('open', `apri ${k.what}`, () => openTask({ id: k.id }), 'b-open')),
       run ? runBox(k, now) : h('div', { class: 'focal-orb' }, orb(k.kind)),
-      h('p', { class: 'focal-kick' }, run ? 'adesso' : 'la prossima'),
+      h('p', { class: 'focal-kick' }, run ? `adesso, fino alle ${clock(b.end)}` : b && b.day === today() && b.start <= new Date(now).getHours() * 60 + new Date(now).getMinutes() ? `adesso, ${span(b)}` : b ? `la prossima, ${b.day === today() ? '' : `${dayName(b.day)} `}${span(b)}` : 'la prossima'),
       h('button', { class: 'card-title big-t card-open', dataset: { f: `t-${k.id}` }, 'aria-label': `${k.what}. apri`, onclick: openCard(self, k.id) }, k.what),
-      h('p', { class: 'card-sub' }, [whenOf(k), run || k.min == null ? null : fmtMin(leftOf(S, k, now)), r && k.due ? verdictText(r) : k.min == null ? 'quanto dura?' : null].filter(Boolean).join(' · ')),
+      h('p', { class: 'card-sub' }, [run || k.min == null ? null : fmtMin(min), k.min == null ? 'quanto dura?' : k.due && k.start == null ? `${k.due < today() ? whenOf(k) : `entro ${dayName(k.due)}`}, ${verdictText(r)}` : null, run ? null : b?.why].filter(Boolean).join(' · ')),
       h('div', { class: 'card-acts' }, run
         ? [h('button', { class: 'cta', dataset: { f: 'done' }, onclick: () => finish(k.id) }, 'fatto'), h('button', { class: 'cta soft-cta', dataset: { f: 'go' }, onclick: () => halt() }, 'pausa')]
         : [h('button', { class: 'cta', dataset: { f: 'go' }, onclick: () => begin(k.id) }, 'inizia'), round('check', `segna fatto: ${k.what}`, () => finish(k.id), 'b-check big-b')]));
+    el.style.setProperty('--tall', `${Math.round(330 + Math.min(240, min || 60) * 0.6)}px`);
     drag(el, k);
     return el;
   }
+
+  /** Un impegno di ogni settimana: c'è, occupa posto, non si segna. */
+  function weekCard(b) {
+    const f = S.fixed.find((x) => x.id === b.id);
+    const el = card('mini weekly', { sq: 36, data: { id: `${b.id}~${b.day}` } }, h('button', { class: 'card-title card-open', dataset: { f: `w-${b.id}` }, onclick: openHabits }, f.title), h('p', { class: 'card-sub' }, h('b', {}, span(b)), ' · ogni settimana'));
+    el.style.setProperty('--tall', `${tall(Math.min(120, b.end - b.start))}px`);
+    return side(el, 'down');
+  }
+  /** Un appuntamento passato: solo tu sai com'è andata. */
+  const askedCard = (k) => side(card('mini asked', { sq: 36, data: { id: k.id } }, h('p', { class: 'card-sub' }, `${k.day === today() ? 'alle' : `${dayName(k.day)} alle`} ${clock(k.start)}`), h('h2', { class: 'card-title' }, k.what),
+    h('div', { class: 'card-acts' }, h('button', { class: 'cta', onclick: () => finish(k.id) }, 'fatto'), h('button', { class: 'cta soft-cta', onclick: () => openTask({ id: k.id }) }, 'sposta'))), 'up');
+  const goneCard = (k) => side(card('mini gone', { sq: 36, data: { id: k.id } }, h('p', { class: 'card-sub' }, `fatto alle ${clock(new Date(k.doneAt).getHours() * 60 + new Date(k.doneAt).getMinutes())}`), h('p', { class: 'card-title' }, k.what),
+    h('button', { class: 'quiet', onclick: () => { commit('riapri', () => toggleTask(S, k.id)); toast(`riaperta: ${k.what}.`, { undo: true }); } }, 'riapri', h('span', { class: 'sr' }, `: ${k.what}`))), 'up');
 
   /** Quanto manca, a punti, e la barra: minuti fatti sulla stima di questa cosa. */
   function runBox(k, now) {
@@ -234,13 +278,13 @@ export function createBoard(ctx) {
     const a = askFrom(S, m, now);
     const t = a.trackId ? trackOf(S, a.trackId) : null;
     const name = m.who || 'qualcuno';
-    const yes = (due) => (t ? accept(m, a, due) : openTask({ msg: m, due }));
+    const yes = (due) => accept(m, a, due);
     let line = '';
     let acts = [];
     const btn = (label, fn, soft) => h('button', { class: `cta${soft ? ' soft-cta' : ''}`, onclick: fn }, label);
     if (a.type === 'promise') {
       line = `si prende l’impegno${a.due ? ` per ${dayName(a.due)}` : ''}. lo tengo tra le cose che aspetti?`;
-      acts = [btn('sì, lo aspetto', () => (t ? accept(m, a, a.due) : openTask({ msg: m }))), btn('cambia', () => openTask({ msg: m }), 1)];
+      acts = [btn('sì, lo aspetto', () => accept(m, a, a.due)), btn('cambia', () => openTask({ msg: m }), 1)];
     } else if (a.type === 'note') {
       line = 'non ci vedo una richiesta.';
       acts = [btn('è un impegno', () => openTask({ msg: m })), btn('letto', () => drop(m, 'letto.'), 1)];
@@ -261,7 +305,7 @@ export function createBoard(ctx) {
       }
     }
     return card('note', { data: { id: m.id } },
-      whoRow(m.who, t ? t.title : 'quale brano?', h('span', { class: 'tag' }, 'nuovo')),
+      whoRow(m.who, t ? t.title : 'ti ha scritto', h('span', { class: 'tag' }, 'nuovo')),
       h('blockquote', { class: m.text.length > 90 ? 'long' : '' }, m.text),
       h('p', { class: 'msg-line' }, line),
       h('div', { class: 'card-acts' }, acts),
@@ -269,15 +313,14 @@ export function createBoard(ctx) {
   }
 
   const infoCard = (id, title, text, acts, cls = '') => card(`info ${cls}`, { data: { id } }, h('h2', { class: 'card-title' }, title), text ? h('p', {}, text) : null, h('div', { class: 'card-acts' }, acts));
-  const startCard = () => infoCard('i-start', 'cosa hai promesso, e a chi?', 'scrivi la prima cosa, o incolla il messaggio di chi te l’ha chiesta. ti dico subito se ci sta.', [
-    h('button', { class: 'cta', onclick: () => openTask({}) }, 'aggiungi'), h('button', { class: 'cta soft-cta', onclick: () => openPaste() }, 'incolla'),
+  const startCard = () => infoCard('i-start', 'cosa devi fare?', 'dimmelo come lo diresti a una persona. l’ora la metto io, e imparo dalle tue abitudini.', [
+    h('button', { class: 'cta', onclick: () => openSay() }, 'dillo'), h('button', { class: 'cta soft-cta', onclick: () => openPaste() }, 'incolla un messaggio'),
     S.tracks.length ? null : h('button', { class: 'quiet', onclick: ctx.loadDemo }, C.demo)], 'focal');
-  const calmCard = () => infoCard('i-calm', 'niente da fare adesso', 'il resto tocca ad altri.', [h('button', { class: 'cta', onclick: () => openTask({}) }, 'aggiungi')], 'focal');
+  const calmCard = () => infoCard('i-calm', 'niente da fare adesso', 'se ti viene in mente qualcosa, dimmelo.', [h('button', { class: 'cta', onclick: () => openSay() }, 'aggiungi')], 'focal');
   const lateCard = (bad, now) => infoCard('i-late', bad.length === 1 ? 'una cosa non ci sta' : `${bad.length} cose non ci stanno`, `«${bad[0].task.what}», ${dayName(bad[0].task.day)}: ${verdictText(bad[0].r)}.`, [h('button', { class: 'cta', dataset: { f: 'late' }, onclick: openLate }, bestMove(S, now) ? 'cosa sposto?' : 'vedi')], 'alarm');
-  const hoursCard = () => infoCard('i-hours', '4 ore al giorno?', 'è quello che conto adesso, sabato e domenica chiusi. se non è vero, neanche i miei «ci sta» lo sono.', [
+  const hoursCard = () => infoCard('i-hours', '8 ore al giorno?', 'è quanto conto adesso, 4 nel fine settimana, dalle 9 in poi. se non è vero, sbaglio anche gli orari.', [
     h('button', { class: 'cta', dataset: { f: 'fix' }, onclick: openHours }, 'correggi'), h('button', { class: 'cta soft-cta', onclick: () => { commit('ore libere', () => { S.hours.set = true; }); toast('bene, conto così.', { undo: true }); } }, 'è giusto')]);
   const smallCard = (id, ic, text, fn) => card('mini tool-card', { sq: 36, data: { id } }, h('button', { class: 'card-open', dataset: { f: id }, onclick: fn }, icon(ic, 22), h('span', {}, text)));
-  const pasteCard = () => smallCard('i-paste', 'paste', 'incolla un messaggio', () => openPaste());
   const moreCard = (n) => smallCard('i-more', 'chat', n === 1 ? 'un altro messaggio' : `altri ${n} messaggi`, () => go('#/persone'));
   const doneCard = () => { const n = S.tasks.filter((k) => k.done).length; return smallCard('i-done', 'check', `fatte (${n})`, () => sheet('fatte', [doneRows(S.tasks.filter((k) => k.done))])); };
 
@@ -328,8 +371,8 @@ export function createBoard(ctx) {
     const cs = getComputedStyle(f);
     const top = parseFloat(cs.getPropertyValue('--top')) || 150;
     const bot = parseFloat(cs.getPropertyValue('--bot')) || 120;
-    if (at.name === 'settimana') { origin = { x: 0, y: 0 }; } else {
-      const items = [...canvas.children].map((e) => ({ id: e.dataset.id, h: e.offsetHeight, e }));
+    {
+      const items = [...canvas.children].map((e) => ({ id: e.dataset.id, h: e.offsetHeight, side: e.dataset.side || (vw < 700 && e.dataset.mid ? 'up' : undefined), only: vw >= 700 || at.name !== 'oggi' ? undefined : e.dataset.mid || e.dataset.side || e.dataset.now || e.classList.contains('focal') ? 'mid' : 'side', e }));
       const w = items[0]?.e.offsetWidth || 300;
       const gap = 14;
       const cols = vw < 700 ? 3 : vw >= 1000 && items.length > 7 ? 5 : 3;
@@ -389,13 +432,13 @@ export function createBoard(ctx) {
   const halt = () => stopThen('pausa', null, () => 'in pausa. il tempo fatto è segnato.');
   const finish = (id) => {
     const k = S.tasks.find((x) => x.id === id);
-    const text = () => { const n = nextUp(S, Date.now()); return `fatto: ${k.what}.${n ? ` poi c’è «${n.what}».` : ' non resta altro.'}`; };
+    const text = () => { const n = nextOf(S, schedule(S, Date.now())); return `fatto: ${k.what}.${n ? ` poi c’è «${n.k.what}»${n.b ? `, ${n.b.day === today() ? '' : `${dayName(n.b.day)} `}alle ${clock(n.b.start)}` : ''}.` : ' non resta altro.'}`; };
     if (S.now?.id === id) stopThen('fatto', () => toggleTask(S, id), text);
     else { commit('fatto', () => toggleTask(S, id)); toast(text(), { undo: true }); }
   };
   const first = (name) => { const w = String(name || '').trim(); const f = w.split(/\s+/)[0]; return f.length < 3 ? w : f; };
   const openWa = (text) => window.open(waLink('', text), '_blank', 'noopener');
-  const remind = (k) => openWa(`ciao ${first(k.who)}, per «${titleOf(k)}» aspetto: ${k.what}${k.due ? `. eravamo d’accordo per ${dayName(k.due)}` : ''}. a che punto siamo?`);
+  const remind = (k) => openWa(`ciao ${first(k.who)}, ${titleOf(k) ? `per «${titleOf(k)}» ` : ''}aspetto: ${k.what}${k.due ? `. eravamo d’accordo per ${dayName(k.due)}` : ''}. a che punto siamo?`);
   /** Il messaggio si offre solo se la data regge: l'app non fa promettere ciò che non ci sta. */
   function promiseMsg(k) {
     const a = artistOf(k);
@@ -403,7 +446,7 @@ export function createBoard(ctx) {
     if (!a || !k.due || !isMine(S, k) || !r || verdict(r) === 'no') return null;
     const m = S.msgs.find((x) => x.taskId === k.id);
     const said = m && askFrom(S, m).said;
-    const text = said && said !== k.due && said >= today() ? `ciao ${first(a)}, per «${titleOf(k)}» ${dayName(said)} non ce la faccio. ${dayName(k.due)} sì: ti va bene?` : `ciao ${first(a)}, per «${titleOf(k)}»: ${k.what}. è pronto entro ${dayName(k.due)}.`;
+    const text = said && said !== k.due && said >= today() ? `ciao ${first(a)}, per «${about(k)}» ${dayName(said)} non ce la faccio. ${dayName(k.due)} sì: ti va bene?` : `ciao ${first(a)}, ${titleOf(k) ? `per «${titleOf(k)}»: ` : ''}${k.what}. è pronto entro ${dayName(k.due)}.`;
     return [`scrivi a ${first(a)}`, () => openWa(text)];
   }
 
@@ -414,7 +457,7 @@ export function createBoard(ctx) {
     const before = check(S, now);
     const mine = a.type !== 'promise';
     const k = commit('impegno', () => {
-      const n = addTask(S, a.trackId, { who: mine ? S.me.name || 'io' : m.who, what: a.what, due, min: mine ? a.min : null, guess: a.guess, kind: a.kind });
+      const n = addTask(S, a.trackId, { who: mine ? S.me.name || 'io' : m.who, what: a.what, due, min: mine ? a.min : null, guess: a.guess, kind: a.kind, per: mine && !a.trackId ? m.who : '' });
       closeMsg(S, m.id, n.id);
       morph = [n.id, m.id];
       return n;
@@ -427,7 +470,8 @@ export function createBoard(ctx) {
     const r = after.get(k.id);
     const g = hurt(before, after, k.id);
     const p = promiseMsg(k);
-    toast(!k.due ? `${plain}.` : `${dayName(k.due)}${r ? `: ${verdictText(r)}` : ''}.${g.length ? ` però ${nameList(g)} ${push(g.length)}.` : ''}`, { undo: true, actions: p && !g.length ? [p] : [] });
+    const b = isMine(S, k) && !k.done ? schedule(S, now).first.get(k.id) : null;
+    toast(!k.due && !b ? `${plain}.` : `${b ? `${dayName(b.day)} alle ${clock(b.start)}` : dayName(k.due)}${r ? `, ${verdictText(r)}` : ''}.${g.length ? ` però ${nameList(g)} ${push(g.length)}.` : ''}`, { undo: true, actions: p && !g.length ? [p] : [] });
   }
   const drop = (m, text) => { commit('messaggio', () => closeMsg(S, m.id)); toast(text, { undo: true }); };
 
@@ -470,17 +514,20 @@ export function createBoard(ctx) {
     setTimeout(() => text.focus(), 60);
   }
 
-  function moveTo(id, due, order = null) {
+  /** Spostare cambia il giorno in cui la fai. La scadenza si tocca solo se il giorno nuovo viene dopo. */
+  function moveTo(id, day) {
     const now = Date.now();
-    const k = S.tasks.find((x) => x.id === id);
+    const k = real(id);
+    const mine = isMine(S, k);
     const before = check(S, now);
-    commit('sposta', () => { updateTask(S, id, { due }); order?.forEach((x, i) => updateTask(S, x, { ord: i + 1 })); });
-    if (!isMine(S, k)) { toast(due ? `${k.who}: ${dayName(due)}.` : 'senza data.', { undo: true }); return; }
+    commit('sposta', () => updateTask(S, id, !mine ? { due: day } : { day, due: !k.due || k.due < day ? day : k.due }));
+    if (!mine) { toast(`${k.who}: ${dayName(day)}.`, { undo: true }); return; }
     const after = check(S, now);
     const r = after.get(id);
     const g = hurt(before, after, id);
     const m = promiseMsg(k);
-    toast(!due ? 'tolta la data.' : `${dayName(due)}: ${verdictText(r)}.${g.length ? ` però ${nameList(g)} ${push(g.length)}.` : ''}`, { undo: true, actions: m && !g.length ? [m] : [] });
+    const b = schedule(S, now, { days: 62 }).first.get(id);
+    toast(`${dayName(day)}${b?.day === day ? ` alle ${clock(b.start)}` : ''}${r ? `, ${verdictText(r)}` : ''}.${g.length ? ` però ${nameList(g)} ${push(g.length)}.` : ''}`, { undo: true, actions: m && !g.length ? [m] : [] });
   }
 
   // ---------------------------------------------------------------- spostare a mano
@@ -501,8 +548,8 @@ export function createBoard(ctx) {
       el.style.translate = `${x - dragging.ox + (f ? f.scrollLeft - dragging.sl : 0)}px ${y - dragging.oy + (f ? f.scrollTop - dragging.st : 0)}px`;
       const under = document.elementsFromPoint(x, y).filter((e) => !el.contains(e));
       // sopra i giorni conta solo il giorno: gli spazi fra uno e l'altro non fanno niente
-      const hit = under.some((e) => e.closest('.tray')) ? under.find((e) => e.closest('.slot')) : under.find((e) => e.closest('[data-day],[data-now],[data-pick],[data-none]'));
-      const t = hit?.closest('[data-day],[data-now],[data-pick],[data-none]') || null;
+      const hit = under.some((e) => e.closest('.tray')) ? under.find((e) => e.closest('.slot')) : under.find((e) => e.closest('[data-day],[data-now]'));
+      const t = hit?.closest('[data-day],[data-now]') || null;
       if (t !== dragging.target) { dragging.target?.classList.remove('hot'); t?.classList.add('hot'); dragging.target = t; }
       dragging.x = x; dragging.y = y;
     };
@@ -515,7 +562,7 @@ export function createBoard(ctx) {
       clearTimeout(timer);
       armed = false;
       if (dragging?.el !== el) return;
-      const { target: t, x, y } = dragging;
+      const { target: t, x } = dragging;
       dragging = null;
       el.classList.remove('lift');
       el.style.translate = '';
@@ -525,20 +572,8 @@ export function createBoard(ctx) {
       if (x != null) { el.dataset.moved = '1'; setTimeout(() => delete el.dataset.moved, 60); }
       if (!ok || !t) return;
       if (t.dataset.now) { if (isMine(S, k)) begin(k.id); return; }
-      if (t.dataset.pick) { openTask({ id: k.id }); return; }
-      if (t.dataset.none) { if (k.due) moveTo(k.id, null); return; }
       const day = t.dataset.day;
-      const cards = [...t.querySelectorAll('.card.job')].filter((c) => c !== el);
-      let order = null;
-      if (cards.length) {
-        let i = cards.findIndex((c) => { const r = c.getBoundingClientRect(); return y < r.top || (y < r.bottom && x < r.left + r.width / 2); });
-        if (i < 0) i = cards.length;
-        order = cards.map((c) => c.dataset.id);
-        order.splice(i, 0, k.id);
-      }
-      const same = (k.due && k.due < today() ? today() : k.due) === day;
-      if (same) { if (order) { commit('ordine', () => order.forEach((id, i) => updateTask(S, id, { ord: i + 1 }))); toast('ordine cambiato.', { undo: true }); } return; }
-      moveTo(k.id, day, order);
+      if (day !== (isMine(S, k) ? sch.first.get(k.id)?.day : k.due)) moveTo(k.id, day);
     };
     el.addEventListener('pointerdown', (e) => {
       if (e.button || armed || dragging || e.target.closest('.round-btn,.cta')) return;
@@ -567,7 +602,7 @@ export function createBoard(ctx) {
     const now = Date.now();
     const before = check(S, now);
     const cell = (day) => {
-      const after = check(S, now, { [k.id]: { due: day } });
+      const after = check(S, now, { [k.id]: { due: day, start: null } });
       const r = after.get(k.id);
       const g = mine ? hurt(before, after, k.id) : [];
       const bad = mine && (verdict(r) === 'no' || g.length);
@@ -579,6 +614,115 @@ export function createBoard(ctx) {
 
   // ---------------------------------------------------------------- fogli
   const stepper = (out, less, more, what) => h('div', { class: 'stepper' }, h('button', { type: 'button', class: 'icon-btn big', 'aria-label': `meno ${what}`, onclick: less }, '−'), out, h('button', { type: 'button', class: 'icon-btn big', 'aria-label': `più ${what}`, onclick: more }, '+'));
+
+  // ---------------------------------------------------------------- dillo: a voce o scrivendo
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const wdText = (wd) => { const l = [1, 2, 3, 4, 5, 6, 0].filter((d) => wd.includes(d)); return l.length === 7 ? 'ogni giorno' : l.join() === '1,2,3,4,5' ? 'dal lunedì al venerdì' : `ogni ${l.map((d) => WD[d]).join(', ')}`; };
+
+  /** Parli o scrivi, vedi cosa ho capito e dove lo metto, confermi. Prima della conferma non cambia niente. */
+  function openSay(seed = '') {
+    const text = h('textarea', { class: 'field say-in', rows: 3, placeholder: 'domani devo finire il mix, ci metto 3 ore, poi palestra. alle 18 chiamo marco', 'aria-label': 'cosa devi fare', maxlength: 2000 }, seed);
+    const out = h('ul', { class: 'say-list' });
+    const note = h('p', { class: 'muted small', role: 'status' });
+    const ok = h('button', { type: 'submit', class: 'btn primary wide' }, 'metti sulla board');
+    const skip = new Set();
+    let acts = [];
+    let sent = false;
+    let rec = null;
+    const keyOfAct = (a) => JSON.stringify(a);
+
+    const draw = () => {
+      const now = Date.now();
+      const u = text.value.trim() ? understand(S, text.value, now) : { acts: [], miss: [] };
+      acts = u.acts.filter((a) => !skip.has(keyOfAct(a)));
+      const far = Math.min(62, Math.max(30, ...acts.map((a) => Math.round((Date.parse(a.day || a.f?.day || today()) - Date.parse(today())) / 864e5) + 1)));
+      const was = schedule(S, now, { days: far });
+      const next = structuredClone(S);
+      const ids = applyActs(next, acts, now);
+      const then = schedule(next, now, { days: far });
+      const c = check(next, now);
+      out.replaceChildren(...acts.map((a, i) => {
+        const b = ids[i] && then.first.get(ids[i]);
+        const k = ids[i] && next.tasks.find((x) => x.id === ids[i]);
+        const r = k && !k.done ? c.get(k.id) : null;
+        const when = b ? `${dayName(b.day)} ${span(b)}` : k?.day ? `${dayName(k.day)}${k.start != null ? ` alle ${clock(k.start)}` : ''}` : k?.due ? `entro ${dayName(k.due)}, più avanti` : 'non trovo ancora un posto';
+        const clash = k && !k.done ? clashOf(next, k) : null;
+        const no = clash ? `a quell’ora c’è già «${clash}»` : verdict(r) === 'no' ? `è troppo, ${verdictText(r)}` : '';
+        const [name, line, why] = a.do === 'add' ? [a.what, when, [no, a.min == null ? 'durata da decidere' : a.usual ? `${fmtMin(a.min)}, di solito ci metti così` : a.guess ? `${fmtMin(a.min)}, stima mia` : fmtMin(a.min), b?.why, a.due && b && a.due !== b.day ? `entro ${dayName(a.due)}` : ''].filter(Boolean).join(' · ')]
+          : a.do === 'edit' ? [a.what, `cambio: ${when}`, no] : a.do === 'done' ? [a.what, 'segno fatto', ''] : a.do === 'drop' ? [a.what, 'tolgo', '']
+            : a.do === 'fixed' ? [a.title, `${wdText(a.wd)}, ${clock(a.start)}–${clock(a.end)}`, 'lo tengo occupato ogni settimana']
+              : a.do === 'day' ? ['la tua giornata', a.f.from != null ? `comincia alle ${clock(a.f.from)}` : a.f.to != null ? `finisce ${a.f.to >= 1440 ? 'a mezzanotte' : `alle ${clock(a.f.to)}`}` : `${a.f.focus === 'pomeriggio' ? 'il' : 'la'} ${a.f.focus} rendi di più`, '']
+                : ['ore libere', `${a.date ? dayName(a.date) : a.wd.map((d) => WD[d]).join(', ')}: ${a.min ? fmtMin(a.min) : 'chiuso'}`, ''];
+        return h('li', { class: `say-row${no ? ' no' : ''}` }, h('div', {}, h('b', {}, name), h('span', {}, line), why ? h('small', {}, why) : null),
+          h('button', { type: 'button', class: 'icon-btn', 'aria-label': `lascia stare: ${name}`, title: 'lascia stare', onclick: () => { skip.add(keyOfAct(a)); draw(); } }, icon('x', 18)));
+      }));
+      const moved = [...then.first].filter(([id, b]) => b.type === 'flex' && !ids.includes(id) && was.first.has(id) && (was.first.get(id).day !== b.day || was.first.get(id).start !== b.start)).map(([id]) => id);
+      const msg = [...u.miss, moved.length ? `per fare posto ${moved.length === 1 ? 'si sposta' : 'si spostano'} ${nameList(moved)}.` : ''].filter(Boolean).join(' ');
+      if (note.textContent !== msg) note.textContent = msg;
+      ok.disabled = !acts.length;
+    };
+    let wait = 0;
+    text.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(draw, 180); });
+
+    const micT = h('span', {}, 'parla');
+    const mic = SR ? h('button', { type: 'button', class: 'btn wide mic', 'aria-pressed': 'false' }, icon('voci', 20), micT) : null;
+    const hush = () => { rec?.stop(); };
+    const ended = () => { rec = null; if (mic) { mic.classList.remove('on'); mic.setAttribute('aria-pressed', 'false'); micT.textContent = 'parla'; } };
+    mic?.addEventListener('click', () => {
+      if (rec) { hush(); return; }
+      const start = text.value.trim();
+      rec = new SR();
+      const me = rec;
+      me.lang = 'it-IT'; me.interimResults = true; me.continuous = true;
+      me.onresult = (e) => { if (rec !== me) return; text.value = [start, [...e.results].map((x) => x[0].transcript.trim()).join(' ')].filter(Boolean).join(', ').slice(0, 2000); draw(); };
+      me.onerror = (e) => { if (e.error !== 'aborted' && e.error !== 'no-speech') note.textContent = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'il browser non mi dà il microfono. scrivi pure, o usa il microfono della tastiera.' : 'non riesco ad ascoltare adesso. scrivi pure.'; };
+      me.onend = () => { if (rec === me) ended(); };
+      try { me.start(); mic.classList.add('on'); mic.setAttribute('aria-pressed', 'true'); micT.textContent = 'ti ascolto, tocca per finire'; } catch { ended(); }
+    });
+
+    const send = () => {
+      clearTimeout(wait);
+      draw();
+      if (!acts.length) { text.focus(); return; }
+      sent = true;
+      const now = Date.now();
+      const ids = commit('ciò che hai detto', () => applyActs(S, acts, now));
+      closeSheets();
+      const put = ids.map((id) => id && schedule(S, now, { days: 30 }).first.get(id)).filter(Boolean).sort((a, b) => a.day.localeCompare(b.day) || a.start - b.start);
+      if (put.length) requestAnimationFrame(() => reveal(put[0].id));
+      const one = ids.length === 1 && S.tasks.find((k) => k.id === ids[0] && !k.done && k.day);
+      toast(!put.length && one ? `segnato per ${dayName(one.day)}.` : put.length ? `${put.length === 1 ? 'a posto' : `${put.length} cose a posto, la prima`}: ${dayName(put[0].day)} alle ${clock(put[0].start)}.` : 'fatto.', { undo: true });
+    };
+    sheet('cosa devi fare?', [h('form', { class: 'taskform', onsubmit: (e) => { e.preventDefault(); send(); } },
+      text, mic, mic ? h('p', { class: 'muted small' }, 'la voce la trascrive il browser, che può mandarla al suo servizio. il testo resta qui.') : null,
+      out, note, h('div', { class: 'taskacts' }, ok)),
+    h('div', { class: 'row say-more' }, h('button', { class: 'btn', onclick: () => { sent = true; openPaste(); } }, 'incolla un messaggio'), h('button', { class: 'btn ghost', onclick: () => { sent = true; openTask({ what: text.value }); } }, 'scelgo io i dettagli'))],
+    { dismissed: () => { clearTimeout(wait); const me = rec; rec = null; me?.abort(); if (!sent && text.value.trim()) toast('non ho aggiunto niente.', { actions: [['riprendi', () => openSay(text.value)]] }); } });
+    hideToast();
+    draw();
+    setTimeout(() => text.focus(), 60);
+  }
+
+  /** Cosa so di te: quello che hai detto e quello che ho visto. Si cambia e si dimentica. */
+  function openHabits() {
+    const now = Date.now();
+    const hhmm = (m) => clock(m % 1440).padStart(5, '0');
+    const time = (label, key) => { const e = h('input', { class: 'field', type: 'time', step: 900, value: hhmm(S.day[key]), 'aria-label': label }); e.addEventListener('change', () => { if (!e.value) return; const [x, y] = e.value.split(':').map(Number); const m = x * 60 + y || (key === 'to' ? 1440 : 0); commit('la tua giornata', () => setDay(S, { [key]: m })); openHabits(); toast('salvato.', { undo: true }); }); return h('label', {}, h('span', {}, label), e); };
+    const redo = (label, fn, text) => { commit(label, fn); openHabits(); toast(text, { undo: true }); };
+    const seen = learned(S, now);
+    sheet('le tue abitudini', [
+      h('p', { class: 'lab mono' }, 'la tua giornata'),
+      h('div', { class: 'row daytimes' }, time('dalle', 'from'), time('alle', 'to')),
+      h('p', { class: 'lab mono' }, 'quando rendi di più'),
+      h('div', { class: 'chips' }, ['', ...WINDOWS].map((w) => h('button', { class: `chip${S.day.focus === w ? ' on' : ''}`, 'aria-pressed': String(S.day.focus === w), onclick: () => redo('quando rendi di più', () => setDay(S, { focus: w }), 'salvato.') }, w || 'non so'))),
+      h('p', { class: 'lab mono' }, 'ogni settimana'),
+      S.fixed.length ? h('ul', { class: 'say-list' }, S.fixed.map((f) => h('li', { class: 'say-row' }, h('div', {}, h('b', {}, f.title), h('span', {}, `${wdText(f.wd)}, ${clock(f.start)}–${clock(f.end)}`)), h('button', { class: 'icon-btn', 'aria-label': `togli ${f.title}`, title: 'togli', onclick: () => redo('impegno fisso', () => dropFixed(S, f.id), 'tolto.') }, icon('x', 18)))))
+        : h('p', { class: 'muted' }, 'niente di fisso. puoi dirmi «lavoro dal lunedì al venerdì dalle 9 alle 18».'),
+      h('p', { class: 'lab mono' }, 'cosa ho imparato'),
+      seen.length ? h('ul', { class: 'say-list' }, seen.map((x) => h('li', { class: 'say-row' }, h('div', {}, h('b', {}, x.word), h('span', {}, x.why), h('small', {}, `visto ${x.n} volte${x.min ? ` · ci metti ${fmtMin(x.min)}` : ''}`)), h('button', { class: 'icon-btn', 'aria-label': `dimentica ${x.word}`, title: 'dimentica', onclick: () => redo('abitudine', () => forget(S, x.word, now), 'dimenticata.') }, icon('x', 18)))))
+        : h('p', { class: 'muted' }, 'ancora niente. dopo tre volte che fai la stessa cosa so a che ora la fai, e quanto ci metti se usi «inizia».'),
+      S.sess.length ? h('button', { class: 'btn ghost wide', onclick: () => redo('abitudini', () => forget(S, null, Date.now()), 'dimenticato tutto.') }, 'dimentica tutto') : null]);
+  }
 
   function openLate() {
     const now = Date.now();
@@ -594,7 +738,7 @@ export function createBoard(ctx) {
         h('span', { class: `shape sh-${k.kind} mid` }, cover(k.trackId)),
         h('span', { class: 'rel-text' }, h('b', {}, k.what), h('span', { class: 'mono muted' }, [titleOf(k), artistOf(k), k.due < today() ? `era per ${dayName(k.due)}` : dayName(k.due)].filter(Boolean).join(' · '))),
         h('span', { class: 'mono' }, verdictText(r)))))),
-      h('button', { class: 'btn ghost wide', onclick: openHours }, 'correggi le ore libere')]);
+      h('button', { class: 'btn ghost wide', onclick: openHours }, 'correggi le ore')]);
   }
 
   function openHours() {
@@ -652,7 +796,7 @@ export function createBoard(ctx) {
       closeSheets();
       toast('ore salvate.', { undo: true });
     };
-    sheet('ore libere per la musica', [mode, list, otherBox, h('div', { class: 'taskacts' }, note, h('button', { class: 'btn primary wide', onclick: saveHours }, 'salva'))],
+    sheet('ore libere', [mode, list, otherBox, h('button', { class: 'btn ghost wide', onclick: () => { if (dirty) saveHours(); openHabits(); } }, 'orari, impegni fissi e abitudini'), h('div', { class: 'taskacts' }, note, h('button', { class: 'btn primary wide', onclick: saveHours }, 'salva'))],
       { dismissed: () => { if (dirty) toast('le ore nuove non sono salvate.', { actions: [['salva', saveHours]] }); } });
   }
 
@@ -660,14 +804,19 @@ export function createBoard(ctx) {
   function openTask({ id = null, tid = null, what: seed = '', msg = null, due: wish }) {
     const ask = msg && askFrom(S, msg);
     const old = id ? S.tasks.find((k) => k.id === id) : null;
-    const f = old ? { ...old } : { trackId: tid || (S.tracks.length ? S.tracks[0].id : '+'), who: S.me.name || 'io', what: seed, due: null, min: TYPICAL.altro, guess: true, kind: 'altro' };
-    if (ask) Object.assign(f, { what: ask.what, trackId: ask.trackId || '+', due: wish ?? ask.due, min: ask.min, guess: ask.guess, kind: ask.kind, who: ask.type === 'promise' ? msg.who : f.who });
+    const f = old ? { ...old } : { trackId: tid || '', per: '', start: null, who: S.me.name || 'io', what: seed, due: null, min: TYPICAL.altro, guess: true, kind: 'altro' };
+    if (ask) Object.assign(f, { what: ask.what, trackId: ask.trackId || '', per: ask.trackId || ask.type === 'promise' ? '' : msg.who, due: wish ?? ask.due, min: ask.min, guess: ask.guess, kind: ask.kind, who: ask.type === 'promise' ? msg.who : f.who });
+    f.trackId ||= '';
     const touched = { track: !!(old || tid || ask), due: !!(old || ask), min: !!(old || ask), kind: !!(old || ask) };
     const what = h('input', { class: 'field', value: f.what, placeholder: 'mix 3 ore entro venerdì', 'aria-label': 'cosa', maxlength: 140 });
-    const track = h('select', { class: 'field', 'aria-label': 'brano' }, S.tracks.map((t) => h('option', { value: t.id }, [t.title, t.artist].filter(Boolean).join(', '))), h('option', { value: '+' }, '+ nuovo brano'));
+    const track = h('select', { class: 'field', 'aria-label': 'brano' }, h('option', { value: '' }, 'nessun brano'), S.tracks.map((t) => h('option', { value: t.id }, [t.title, t.artist].filter(Boolean).join(', '))), h('option', { value: '+' }, '+ nuovo brano'));
     const nt = h('input', { class: 'field', placeholder: C.newTrackTitle, 'aria-label': C.newTrackTitle, maxlength: 80 });
     const na = h('input', { class: 'field', value: msg && !ask.trackId ? msg.who : '', placeholder: C.newTrackWith, 'aria-label': C.newTrackWith, maxlength: 40 });
     const fresh = h('div', { class: 'row fresh' }, nt, na);
+    const per = h('input', { class: 'field', value: f.per || '', placeholder: 'per chi, se serve', 'aria-label': 'per chi', maxlength: 40 });
+    const hour = h('input', { class: 'field', type: 'time', step: 300, 'aria-label': 'ora precisa' });
+    const hours = h('div', { class: 'row hourbox' });
+    const slot = h('p', { class: 'muted small' });
     const who = h('div', { class: 'chips' });
     const kinds = h('div', { class: 'chips' });
     const days = h('div', { class: 'daystrip', role: 'group', 'aria-label': 'entro quando' });
@@ -677,23 +826,28 @@ export function createBoard(ctx) {
     const say = h('div', { class: 'answer' });
     const acts = h('div', { class: 'row' });
     const short = h('p', { class: 'short', role: 'status' });
+    const hourBox = h('div', {}, h('p', { class: 'lab mono' }, 'a che ora'), hours, slot);
     const durBox = h('div', {}, h('p', { class: 'lab mono' }, 'quanto ci vuole'), stepper(dur, () => bump(-30), () => bump(30), 'tempo'), guess);
     const KEY = id || NEW;
     let saved = false;
-    const artist = () => (f.trackId === '+' ? na.value.trim() : trackOf(S, f.trackId)?.artist || '');
+    const artist = () => (f.trackId === '+' ? na.value.trim() : f.trackId ? trackOf(S, f.trackId)?.artist || '' : per.value.trim());
+    /** Ciò che si salverebbe adesso: serve anche per dire a che ora finirebbe. */
+    const patchOf = (due) => ({ what: old || ask ? what.value : nameFrom(what.value, dueFrom(what.value, Date.now())), who: f.who, due, min: old || mine() ? f.min : null, guess: f.guess, kind: f.kind, per: f.trackId ? '' : per.value, start: f.start, day: f.start != null ? (old?.day && old.start != null && due === old.due ? old.day : due) : old && old.start == null && due === old.due ? old.day : null });
+    const where = (due) => { const n = Date.now(); const k = { id: KEY, at: n, spent: 0, trackId: null, done: false, win: null, ...old, ...patchOf(due) }; return schedule({ ...S, tasks: [...S.tasks.filter((x) => x.id !== KEY), k] }, n).first.get(KEY); };
     const mine = () => isMine(S, f);
     const bump = (d) => { f.min = Math.min(6000, Math.max(15, f.min == null ? TYPICAL[f.kind] : f.min + d)); if (f.min === 45 && d > 0) f.min = 30; f.guess = false; touched.min = true; draw(); };
-    const over = (due) => ({ [KEY]: { who: f.who, min: f.min, due } });
+    const over = (due) => ({ [KEY]: { who: f.who, min: f.min, due, start: f.start } });
     const chip = (label, on, fn) => h('button', { type: 'button', class: `chip${on ? ' on' : ''}`, 'aria-pressed': String(on), onclick: fn }, label);
 
     function draw() {
       // rifare i bottoni senza perdere il fuoco della tastiera
       const a = document.activeElement;
-      const box = [who, kinds, days, acts].find((b) => b.contains(a));
+      const box = [who, kinds, days, hours, acts].find((b) => b.contains(a));
       const at = box ? [...box.querySelectorAll('button')].indexOf(a) : -1;
       const now = Date.now();
       const before = check(S, now);
       fresh.hidden = f.trackId !== '+';
+      per.hidden = !!f.trackId || !mine();
       track.value = f.trackId;
       who.replaceChildren(...[...new Set([S.me.name || 'io', artist(), mine() ? '' : f.who].filter(Boolean))].map((p) => chip(p === (S.me.name || 'io') ? 'io' : p, mine() ? p === (S.me.name || 'io') : p === f.who, () => { f.who = p; draw(); })));
       kinds.replaceChildren(...KINDS.map((x) => chip(x, x === f.kind, () => { f.kind = x; touched.kind = true; if (!touched.min) { f.min = TYPICAL[x]; f.guess = true; } draw(); })));
@@ -708,11 +862,17 @@ export function createBoard(ctx) {
         const r = mine() ? after.get(KEY) : null;
         const bad = r && (verdict(r) === 'no' || hurt(before, after, KEY).length);
         const free = fmtMin(freeOn(S, d, now));
-        return h('button', { type: 'button', class: `slot${f.due === d ? ' on' : ''}${bad ? ' no' : ''}`, 'aria-pressed': String(f.due === d), 'aria-label': `${dayName(d)}${r ? `, ${verdict(r) === 'no' ? verdictText(r) : bad ? 'toglie posto ad altro' : verdictText(r)}` : `, ${free} libere`}`, onclick: () => { f.due = f.due === d ? null : d; touched.due = true; draw(); } },
+        return h('button', { type: 'button', class: `slot${f.due === d ? ' on' : ''}${bad ? ' no' : ''}`, 'aria-pressed': String(f.due === d), 'aria-label': `${dayName(d)}${r ? `, ${verdict(r) === 'no' ? verdictText(r) : bad ? 'toglie posto ad altro' : verdictText(r)}` : `, ${free} libere`}`, onclick: () => { f.due = f.due === d && f.start == null ? null : d; touched.due = true; draw(); } },
           h('b', {}, dayShort(d)), h('span', {}, d.slice(8).replace(/^0/, '')), h('small', {}, r ? (verdict(r) === 'no' ? 'no' : bad ? 'stretto' : verdict(r) === 'pelo' ? 'al pelo' : 'ci sta') : ''));
       }));
       days.scrollLeft = keep;
       date.value = f.due || '';
+      hourBox.hidden = !mine();
+      if (document.activeElement !== hour) hour.value = f.start == null ? '' : clock(f.start).padStart(5, '0');
+      hours.replaceChildren(chip('la sceglie tempo', f.start == null, () => { f.start = null; hour.value = ''; draw(); }), hour);
+      const b = mine() && f.start == null ? where(f.due) : null;
+      const clash = f.start != null && mine() ? clashOf(S, { ...patchOf(f.due), id: KEY }) : null;
+      slot.textContent = f.start != null ? (clash ? `a quell’ora c’è già «${clash}».` : 'ora precisa: non la sposto.') : b ? `${dayName(b.day)} alle ${clock(b.start)}${b.why ? `: ${b.why}` : ''}.` : 'non trovo ancora un posto.';
       const after = check(S, now, over(f.due));
       const r = mine() && f.due ? after.get(KEY) : null;
       const v = verdict(r);
@@ -762,16 +922,18 @@ export function createBoard(ctx) {
     what.addEventListener('input', read);
     track.addEventListener('change', () => { const was = artist(); f.trackId = track.value; touched.track = true; if (!mine() && f.who === was) f.who = artist() || S.me.name || 'io'; draw(); if (f.trackId === '+') nt.focus(); });
     na.addEventListener('input', draw);
-    date.addEventListener('change', () => { f.due = date.value || null; touched.due = true; draw(); });
+    per.addEventListener('input', draw);
+    hour.addEventListener('change', () => { const [x, y] = hour.value.split(':').map(Number); f.start = hour.value ? x * 60 + y : null; if (f.start != null && !f.due) { f.due = today(); touched.due = true; } draw(); });
+    date.addEventListener('change', () => { f.due = date.value || null; if (!f.due) f.start = null; touched.due = true; draw(); });
 
     function save(due = f.due, quiet = false) {
       if (!what.value.trim()) { what.focus(); what.classList.add('bad'); return false; }
       if (f.trackId === '+' && !nt.value.trim()) { nt.focus(); nt.classList.add('bad'); return false; }
       const now = Date.now();
       const before = check(S, now);
-      const patch = { what: old || ask ? what.value : nameFrom(what.value, dueFrom(what.value, Date.now())), who: f.who, due, min: old || mine() ? f.min : null, guess: f.guess, kind: f.kind };
+      const patch = patchOf(due);
       const k = commit(old ? 'modifica' : 'cosa da fare', () => {
-        const trackId = f.trackId === '+' ? addTrack(S, { title: nt.value, artist: na.value }).id : f.trackId;
+        const trackId = f.trackId === '+' ? addTrack(S, { title: nt.value, artist: na.value }).id : f.trackId || null;
         if (!old) { const n = addTask(S, trackId, patch); if (msg && n) { closeMsg(S, msg.id, n.id); morph = [n.id, msg.id]; } return n; }
         old.trackId = trackId;
         if (!mine() && S.now?.id === id) stopTask(S);
@@ -785,14 +947,14 @@ export function createBoard(ctx) {
     }
 
     const reply = old && !old.done ? promiseMsg(old) : null;
-    sheet(old ? 'cosa da fare' : 'cosa prometti?', [msg ? h('blockquote', { class: 'quoted' }, h('b', {}, msg.who || 'qualcuno'), msg.text) : null, old || msg || tid ? null : h('button', { class: 'btn wide paste-in', onclick: () => { saved = true; closeSheets(true); openPaste('', ''); } }, icon('paste', 18), 'incolla un messaggio'), h('form', { class: 'taskform', onsubmit: (e) => { e.preventDefault(); save(); } },
+    sheet(old ? 'cosa da fare' : 'cosa devi fare?', [msg ? h('blockquote', { class: 'quoted' }, h('b', {}, msg.who || 'qualcuno'), msg.text) : null, h('form', { class: 'taskform', onsubmit: (e) => { e.preventDefault(); save(); } },
       h('label', { class: 'lab mono' }, 'cosa'), what,
-      h('label', { class: 'lab mono' }, 'brano'), track, fresh,
-      h('p', { class: 'lab mono' }, 'entro quando'), days, h('div', { class: 'row datebox' }, date, h('button', { type: 'button', class: 'btn ghost', onclick: () => { f.due = null; touched.due = true; draw(); } }, 'senza data')),
-      say, durBox,
+      h('label', { class: 'lab mono' }, 'brano'), track, fresh, per,
+      h('p', { class: 'lab mono' }, 'entro quando'), days, h('div', { class: 'row datebox' }, date, h('button', { type: 'button', class: 'btn ghost', onclick: () => { f.due = null; f.start = null; touched.due = true; draw(); } }, 'senza data')),
+      say, hourBox, durBox,
       h('p', { class: 'lab mono' }, 'che lavoro è'), kinds,
       h('p', { class: 'lab mono' }, 'a chi tocca'), who, h('div', { class: 'taskacts' }, short, acts),
-      old ? h('div', { class: 'row' }, reply ? h('button', { type: 'button', class: 'btn', onclick: () => { closeSheets(); reply[1](); } }, reply[0]) : null, h('button', { type: 'button', class: 'btn ghost', onclick: () => { closeSheets(); go(`#/t/${old.trackId}`); } }, 'apri il brano'),
+      old ? h('div', { class: 'row' }, reply ? h('button', { type: 'button', class: 'btn', onclick: () => { closeSheets(); reply[1](); } }, reply[0]) : null, old.trackId ? h('button', { type: 'button', class: 'btn ghost', onclick: () => { closeSheets(); go(`#/t/${old.trackId}`); } }, 'apri il brano') : null,
         h('button', { type: 'button', class: 'btn danger', onclick: () => { commit('elimina', () => deleteTask(S, id)); closeSheets(); toast('tolta.', { undo: true }); } }, 'elimina')) : null)],
     { dismissed: () => { if (!old && !saved && what.value.trim()) toast('non aggiunta.', { actions: [['riprendi', () => openTask({ tid, msg, what: what.value })]] }); } });
     hideToast();
@@ -831,7 +993,7 @@ export function createBoard(ctx) {
   }
   let rz = 0;
   window.addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { if (!dragging) lay(); }); });
-  const marks = () => { const now = Date.now(); return JSON.stringify([today(), Math.ceil(freeOn(S, today(), now) / 5), [...check(S, now)].map(([, r]) => (verdict(r) === 'no' ? verdictText(r) : verdict(r)))]); };
+  const marks = () => { const now = Date.now(); return JSON.stringify([today(), Math.ceil(freeOn(S, today(), now) / 5), [...schedule(S, now).first].filter(([, b]) => b.day === today()).map(([id, b]) => [id, b.start]), pastFixed(S, now).length, [...check(S, now)].map(([, r]) => (verdict(r) === 'no' ? verdictText(r) : verdict(r)))]); };
   let seen = '';
   function tick() {
     if (dragging || document.body.classList.contains('sheet-open')) return;
@@ -845,5 +1007,5 @@ export function createBoard(ctx) {
   setInterval(tick, 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 
-  return { view, openTask, openPaste, finish, doneList, capture, settle };
+  return { view, openSay, openHabits, openTask, openPaste, finish, doneList, capture, settle };
 }

@@ -1,5 +1,6 @@
 // Le carte della board: solo l'aspetto. Ogni brano ha la sua sfumatura, ogni persona la sua faccia, ogni lavoro la sua icona.
 import { h, seedOf, rng } from './util.js';
+import { wordOf } from './habits.js';
 import { icon } from './icons.js';
 
 export const SKINS = 7;
@@ -8,6 +9,9 @@ export function skinOf(s, trackId) {
   const i = [...s.tracks].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)).findIndex((t) => t.id === trackId);
   return i < 0 ? 5 : i % SKINS;
 }
+
+/** La sfumatura di una cosa: quella del brano, altrimenti una sua, sempre la stessa per la stessa persona o lo stesso lavoro. */
+export const skinFor = (s, k) => (k.trackId ? skinOf(s, k.trackId) : Math.floor(rng(seedOf(k.per || wordOf(k.what) || k.what))() * SKINS));
 
 const FACES = [['#f7c59f', '#e07a5f'], ['#b8c9f5', '#6f8fdc'], ['#cfe6a4', '#7fb069'], ['#f3bcd4', '#cf6f9d'], ['#f6de8d', '#dba63a'], ['#b6e3dc', '#58a99d'], ['#d5c7f2', '#9a80cf']];
 export function initials(name) {

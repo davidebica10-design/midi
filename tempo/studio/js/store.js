@@ -3,9 +3,10 @@
 import { uid, dateKey } from './util.js';
 import { HEX, matches } from './hash.js';
 import { KINDS, DAY_MAX, kindOf } from './plan.js';
+import { wordOf, WINDOWS } from './habits.js';
 
 const KEY = 'tempo.studio.v1';
-export const SCHEMA = 4;
+export const SCHEMA = 5;
 
 export const STAGES = ['idea', 'beat', 'take', 'mix', 'master', 'uscita'];
 
@@ -17,11 +18,17 @@ export function emptyState() {
     tracks: [],    // { id, title, artist, stage, createdAt, sharedAt, release (YYYY-MM-DD|null), finalId (versione definitiva|null) }
     versions: [],  // { id, trackId, n, label, fileName, size, duration, hash, peaks, blobId, addedAt }
     approvals: [], // { id, trackId, versionId, hash, by, at, source, text }
-    tasks: [],     // { id, trackId, who, what, due, done, at, source, doneAt (quando l'hai segnata), kind, min (stima in minuti|null), guess (stima dell'app), spent (minuti fatti), ord }
+    tasks: [],     // { id, trackId, who, what, due, done, at, source, doneAt (quando l'hai segnata), kind, min (stima in minuti|null), guess (stima dell'app), spent (minuti fatti), ord,
+                   //   trackId può mancare. day (il giorno in cui la fai, se l'hai detto), start (ora precisa in minuti), win ('mattina'…), per (per chi, se non c'è un brano) }
     msgs: [],      // { id, who, text, at, trackId|null, state: 'new' | 'done', taskId|null }: ciò che ti hanno scritto e hai incollato
     log: [],       // { id, trackId, at, kind, who, text }
-    hours: { week: [0, 240, 240, 240, 240, 240, 0], days: {}, set: false }, // minuti liberi: da domenica, eccezioni per giorno, confermate da te
+    hours: { week: [240, 480, 480, 480, 480, 480, 240], days: {}, set: false }, // minuti liberi: da domenica, eccezioni per giorno, confermate da te
     work: { day: '', min: 0 }, // minuti lavorati oggi
+    day: { from: 540, to: 1440, focus: '' }, // da che ora a che ora metto le cose, e quando rendi di più
+    fixed: [],     // { id, title, wd: [giorni], start, end }: impegni di ogni settimana
+    sess: [],      // { at, min, kind, word, soft }: quando hai lavorato a cosa. da qui si imparano gli orari
+    slots: {},     // id → [giorno, ora]: dove l'avevo messa l'ultima volta, per non rimescolare
+    learn: { since: 0, words: {} }, // dimentica ciò che viene prima: tutto, o una parola
     now: null,     // { id (cosa da fare), since }: ciò che stai facendo
   };
 }
@@ -40,7 +47,7 @@ const date = (v) => (typeof v === 'string' && DATE.test(v) ? v : null);
 const minutes = (v) => (v == null || v === '' || !Number.isFinite(+v) || +v <= 0 ? null : Math.round(num(v, 5, 6000)));
 const time = (v, d) => num(v, 0, 8.64e15, d);
 
-/** Porta uno stato vecchio alla forma attuale. v1 → v2: data di uscita, variante definitiva, nome della variante. v2 → v3: stima e tempo delle cose da fare, ore libere, cosa in corso. v3 → v4: messaggi. */
+/** Porta uno stato vecchio alla forma attuale. v1 → v2: data di uscita, variante definitiva, nome della variante. v2 → v3: stima e tempo delle cose da fare, ore libere, cosa in corso. v3 → v4: messaggi. v4 → v5: orari, impegni fissi, abitudini (i campi nuovi partono vuoti). */
 export function migrate(raw) {
   const r = raw && typeof raw === 'object' ? { ...raw } : {};
   const from = Number.isInteger(r.schema) ? r.schema : 1;
@@ -52,6 +59,8 @@ export function migrate(raw) {
     r.tasks = arr(r.tasks).map((k) => (k && typeof k === 'object' ? { min: null, guess: false, spent: 0, ord: 0, kind: kindOf(k.what), ...k } : k));
   }
   if (from < 4) r.msgs = arr(r.msgs);
+  // le ore che nessuno aveva confermato erano una mia ipotesi: uso quella nuova
+  if (from < 5 && r.hours && typeof r.hours === 'object' && !r.hours.set) r.hours = { ...r.hours, week: emptyState().hours.week };
   r.schema = SCHEMA;
   return r;
 }
@@ -62,6 +71,24 @@ function sanitizeHours(h) {
   const days = {};
   if (h?.days && typeof h.days === 'object') for (const [k, v] of Object.entries(h.days).slice(-400)) if (date(k) && Number.isFinite(+v) && v !== null) days[k] = num(v, 0, DAY_MAX);
   return { week, days, set: !!h?.set };
+}
+
+/** Giorno, ora precisa e fascia: l'ora senza un giorno non vuol dire niente. */
+function whenOf(t) {
+  const day = date(t.day);
+  return { day, start: day && t.start != null && Number.isFinite(+t.start) ? Math.round(num(t.start, 0, 1435)) : null, win: WINDOWS.includes(t.win) ? t.win : null };
+}
+function sanitizeDay(d) {
+  const from = Math.round(num(d?.from, 0, 1380, 540));
+  const to = Math.round(num(d?.to, 60, 1440, 1440));
+  return { from: from < to ? from : 540, to: from < to ? to : 1440, focus: WINDOWS.includes(d?.focus) ? d.focus : '' };
+}
+function cleanFixed(f) {
+  const start = Math.round(num(f.start, 0, 1435));
+  const end = Math.round(num(f.end, 5, 1440));
+  const wd = [...new Set(arr(f.wd).filter((x) => Number.isInteger(x) && x >= 0 && x <= 6))];
+  const title = str(f.title, 80).trim();
+  return title && wd.length && end > start ? { id: f.id, title, wd, start, end } : null;
 }
 
 export function sanitizeState(raw) {
@@ -80,9 +107,15 @@ export function sanitizeState(raw) {
   // la definitiva deve essere una variante dello stesso brano
   for (const t of s.tracks) if (t.finalId && !s.versions.some((v) => v.id === t.finalId && v.trackId === t.id)) t.finalId = null;
   s.approvals = withId(s.approvals).filter((a) => vids.has(a.versionId)).map((a) => ({ id: a.id, trackId: a.trackId, versionId: a.versionId, hash: str(a.hash, 64), by: str(a.by, 40), at: time(a.at, Date.now()), source: ['link', 'chat', 'mano', 'ai'].includes(a.source) ? a.source : 'mano', text: str(a.text, 300) }));
-  s.tasks = withId(s.tasks).filter((t) => tids.has(t.trackId)).map((t) => ({ id: t.id, trackId: t.trackId, who: str(t.who, 40), what: str(t.what, 140), due: date(t.due), done: !!t.done, doneAt: t.done && Number.isFinite(+t.doneAt) ? +t.doneAt : null, at: time(t.at, Date.now()), source: str(t.source, 10),
-    kind: KINDS.includes(t.kind) ? t.kind : kindOf(t.what), min: minutes(t.min), guess: !!t.guess, spent: num(t.spent, 0, 60000), ord: num(t.ord, -1e6, 1e6),
+  s.tasks = withId(s.tasks).filter((t) => t.trackId == null || tids.has(t.trackId)).map((t) => ({ id: t.id, trackId: t.trackId ?? null, who: str(t.who, 40), what: str(t.what, 140), due: date(t.due), done: !!t.done, doneAt: t.done && Number.isFinite(+t.doneAt) ? +t.doneAt : null, at: time(t.at, Date.now()), source: str(t.source, 10),
+    kind: KINDS.includes(t.kind) ? t.kind : kindOf(t.what), min: minutes(t.min), guess: !!t.guess, spent: num(t.spent, 0, 60000), ord: num(t.ord, -1e6, 1e6), ...whenOf(t), per: str(t.per, 40).trim(),
   }));
+  s.day = sanitizeDay(s.day);
+  s.fixed = withId(s.fixed).map(cleanFixed).filter(Boolean).slice(0, 60);
+  s.sess = arr(s.sess).filter((x) => x && Number.isFinite(+x.at) && Number.isFinite(+x.min)).slice(-400).map((x) => ({ at: time(x.at, 0), min: num(x.min, 1, 1440, 1), kind: KINDS.includes(x.kind) ? x.kind : 'altro', word: str(x.word, 30), soft: !!x.soft, id: sid(x.id) }));
+  const known = new Set(s.tasks.filter((k) => !k.done).map((k) => k.id));
+  s.slots = Object.fromEntries(Object.entries(s.slots && typeof s.slots === 'object' ? s.slots : {}).filter(([id, v]) => known.has(id) && Array.isArray(v) && date(v[0]) && Number.isFinite(v[1])).map(([id, v]) => [id, [v[0], num(v[1], 0, 1440)]]));
+  s.learn = { since: time(s.learn?.since, 0), words: Object.fromEntries(Object.entries(s.learn?.words && typeof s.learn.words === 'object' ? s.learn.words : {}).filter(([, v]) => Number.isFinite(v)).slice(-100).map(([w, v]) => [str(w, 30), v])) };
   const kids = new Set(s.tasks.map((k) => k.id));
   s.msgs = withId(s.msgs).filter((m) => typeof m.text === 'string' && m.text.trim()).slice(-300).map((m) => ({ id: m.id, who: str(m.who, 40).trim(), text: str(m.text, 1000), at: time(m.at, Date.now()), trackId: tids.has(m.trackId) ? m.trackId : null, state: m.state === 'done' ? 'done' : 'new', taskId: kids.has(m.taskId) ? m.taskId : null }));
   s.hours = sanitizeHours(s.hours);
@@ -187,6 +220,7 @@ export function findByHash(s, hash) {
 
 // ---- scritture dirette (UI)
 function addLog(s, trackId, kind, who, text, at = Date.now()) {
+  if (!trackId) return; // il registro è del brano
   s.log.push({ id: uid(), trackId, at, kind, who: str(who, 40), text: str(text, 300) });
 }
 
@@ -241,15 +275,15 @@ export function setStage(s, tid, stage) {
   addLog(s, tid, 'fase', s.me.name, `fase → ${String(st + 1).padStart(2, '0')} ${STAGES[st]}`);
 }
 
-export function newTask(trackId, { who, what, due, min, guess, kind, at = Date.now(), source = 'mano' }) {
+export function newTask(trackId, { who, what, due, min, guess, kind, day, start, win, per, at = Date.now(), source = 'mano' }) {
   const w = str(what, 140).trim();
-  return { id: uid(), trackId, who: str(who, 40).trim(), what: w, due: date(due), done: false, at, source, kind: KINDS.includes(kind) ? kind : kindOf(w), min: minutes(min), guess: !!guess, spent: 0, ord: 0 };
+  return { id: uid(), trackId: trackId || null, who: str(who, 40).trim(), what: w, due: date(due), done: false, at, source, kind: KINDS.includes(kind) ? kind : kindOf(w), min: minutes(min), guess: !!guess, spent: 0, ord: 0, ...whenOf({ day, start, win }), per: str(per, 40).trim() };
 }
 
-/** Una cosa da fare scritta da te. null se manca il testo o il brano. */
+/** Una cosa da fare scritta da te. null se manca il testo o se il brano non esiste. Senza brano va bene. */
 export function addTask(s, tid, f, now = Date.now()) {
   const k = newTask(tid, { ...f, at: now });
-  if (!trackOf(s, tid) || !k.what) return null;
+  if ((tid && !trackOf(s, tid)) || !k.what) return null;
   s.tasks.push(k);
   addLog(s, tid, 'compito', s.me.name, `→ ${k.who ? k.who + ' · ' : ''}${k.what}${k.due ? `, entro ${k.due.split('-').reverse().join('.')}` : ''}`, now);
   return k;
@@ -264,6 +298,8 @@ export function updateTask(s, id, f, now = Date.now()) {
   if ('due' in f) k.due = date(f.due);
   if ('min' in f) { k.min = minutes(f.min); k.guess = !!f.guess; }
   if (KINDS.includes(f.kind)) k.kind = f.kind;
+  if ('day' in f || 'start' in f || 'win' in f) Object.assign(k, whenOf({ ...k, ...f }));
+  if (f.per != null) k.per = str(f.per, 40).trim();
   if ('ord' in f) k.ord = num(f.ord, -1e6, 1e6);
   if (k.due !== was) addLog(s, k.trackId, 'data', s.me.name, `${k.what}: ${k.due ? `entro ${k.due.split('-').reverse().join('.')}` : 'senza data'}`, now);
   return k;
@@ -316,6 +352,7 @@ export function stopTask(s, now = Date.now(), min = null) {
   s.now = null;
   if (!k) return null;
   k.spent = num((k.spent || 0) + m, 0, 60000);
+  if (m >= 5) seen(s, k, since, m);
   const today = dateKey(now);
   // su oggi pesa solo la parte fatta oggi: un cronometro acceso ieri sera non mangia le ore di stamattina
   const midnight = new Date(now).setHours(0, 0, 0, 0);
@@ -333,13 +370,39 @@ export function setHours(s, when, min) {
     for (const k of Object.keys(s.hours.days)) { const [y, mo, d] = k.split('-').map(Number); if (new Date(y, mo - 1, d).getDay() === when) delete s.hours.days[k]; }
   }
   s.hours.set = true;
+  s.slots = {};
 }
+
+/** Ricorda a che ora hai fatto cosa. `soft`: lo deduco da quando l'hai segnata, vale la metà. */
+function seen(s, k, at, min, soft = false) {
+  s.sess.push({ at, min: Math.round(min), kind: k.kind, word: str(wordOf(k.what), 30), soft, id: k.id });
+  s.sess = s.sess.slice(-400);
+}
+/** Dimentica le abitudini: di una parola, o tutte. */
+export function forget(s, word = null, now = Date.now()) {
+  s.sess = word ? s.sess.filter((x) => x.word !== word) : [];
+  if (word) s.learn.words[word] = now; else s.learn.since = now;
+  s.slots = {};
+}
+
+/** Da che ora a che ora metto le cose, e quando rendi di più. */
+export function setDay(s, f) { s.day = sanitizeDay({ ...s.day, ...f }); s.slots = {}; }
+/** Un impegno di ogni settimana. */
+export function addFixed(s, f) {
+  const c = cleanFixed({ ...f, id: uid() });
+  if (c && !s.fixed.some((x) => x.title === c.title && x.start === c.start && x.end === c.end && x.wd.join() === c.wd.join())) s.fixed.push(c);
+  return c;
+}
+export const dropFixed = (s, id) => { s.fixed = s.fixed.filter((f) => f.id !== id); };
 
 export function toggleTask(s, id, now = Date.now()) {
   const t = s.tasks.find((x) => x.id === id);
   if (!t) return;
+  const timed = s.now?.id === id || t.spent > 0;
   if (s.now?.id === id) stopTask(s, now);
   t.done = !t.done;
+  if (t.done && !timed && t.min && (t.start == null || t.day === dateKey(now))) seen(s, t, t.start == null ? now - t.min * 60000 : new Date(now).setHours(0, t.start, 0, 0), t.min, true);
+  if (!t.done) s.sess = s.sess.filter((x) => !(x.soft && x.id === id)); // riaperta: quell'ora non conta
   t.doneAt = t.done ? now : null;
   addLog(s, t.trackId, 'fatto', s.me.name, `${t.done ? 'fatto' : 'riaperto'}: ${t.who ? t.who + ' · ' : ''}${t.what}`);
 }

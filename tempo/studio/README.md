@@ -6,15 +6,18 @@ Stesso impianto di Tempo (cartella sopra): JS ES modules puri, nessun build, nes
 
 ## Com'è fatta
 
-- **Oggi (`#/`)**: la board. Una superficie che si scorre in ogni direzione, con le carte intorno a quella centrale: ciò che stai facendo, o la prossima cosa. Più una carta è vicina al centro, prima serve. Ogni carta porta la persona, il brano (la sfumatura è sua), il tipo di lavoro (l'icona), quando, quanto e se ci sta. Le cose che aspetti da altri sono sbiadite. Trascini una carta su un giorno (o sul centro per iniziarla), oppure la tocchi e scegli il giorno dal foglio: le due strade fanno le stesse cose.
-- **Settimana (`#/settimana`)**: le stesse carte, ogni giorno un posto. Trascini da un giorno all'altro.
-- **Persone (`#/persone`, `#/persone/nome`)**: chi c'è intorno ai brani. Toccando una faccia la board si raccoglie intorno a quella persona: cosa le devi, cosa aspetti, cosa ti ha scritto.
-- **Messaggi**: li incolli tu («incolla un messaggio», anche più righe copiate da WhatsApp). L'app legge cosa ti chiedono e per quando, fa il conto e prepara la risposta. Dici sì e la carta diventa un impegno. Niente arriva da solo e niente parte da solo: la risposta si apre in WhatsApp e la mandi tu.
-- **Il conto** (`plan.js`): somma le ore libere da adesso fino al giorno promesso e toglie il lavoro che scade prima o insieme. Oggi conta solo le ore fino a mezzanotte, meno il tempo già lavorato. Le ore partono da 4 al giorno, sabato e domenica chiusi: è un'ipotesi, l'app lo dice e la correggi toccando le ore. Ciò che non ha una durata non entra nel conto, e anche questo è scritto.
+- **Una sola superficie, la board (`#/`)**: la giornata in carte, da scorrere in ogni direzione. Al centro ciò che stai facendo o la prossima cosa, sopra ciò che è già andato, sotto il resto della giornata, poi i giorni dopo. **Ogni carta è alta quanto dura** (fino a un'ora è una striscia, oltre le 4 ore non cresce più) e porta l'ora, la persona, il brano se c'è. Cambia da sola col passare del giorno. Un altro giorno (`#/g/AAAA-MM-GG`) si apre dal calendario.
+- **Dillo (+)**: a voce o scrivendo, più cose in una frase («domani mix 3 ore, poi palestra, alle 18 chiamo marco»). `intake.js` usa il parser di Tempo (`../js/parse.js`), senza rete. Prima di toccare la board mostra cosa ha capito, a che ora lo mette, perché, e cosa si sposta. Anche: spostare, segnare fatto, togliere, impegni di ogni settimana, orari della giornata.
+- **Gli orari** (`orari.js`): calcolo puro, senza AI. Prima ciò che scade prima, nelle ore libere; fra i buchi vince l'ora in cui di solito la fai. Un'ora detta non si sposta; un giorno detto resta quello, anche se è troppo, e si vede. Ciò che era già al suo posto ci resta (`slots`).
+- **Le abitudini** (`habits.js`): da quando lavori col cronometro, o da quando segni fatto (vale metà), l'app impara a che ora fai cosa e quanto ci metti. Servono almeno tre volte, contano gli ultimi quattro mesi. Ciò che dici tu («la mattina rendo di più») vale più di ciò che l'app ha visto. Tutto si vede in «le tue abitudini» e si dimentica, una voce o tutto.
+- **Persone (`#/persone`, `#/persone/nome`)**: in alto a sinistra le facce di chi ti ha chiesto qualcosa, con un punto se il messaggio è nuovo. Toccandone una la board si raccoglie intorno a quella persona: cosa le devi, cosa aspetti, cosa ti ha scritto.
+- **Messaggi**: li incolli tu (+ → «incolla un messaggio», anche più righe copiate da WhatsApp). L'app legge cosa ti chiedono e per quando, fa il conto e prepara la risposta. Dici sì e la carta diventa un impegno. Niente arriva da solo e niente parte da solo: la risposta si apre in WhatsApp e la mandi tu.
+- **Il conto** (`plan.js`): somma le ore libere da adesso fino al giorno promesso e toglie il lavoro che scade prima o insieme. Oggi conta solo le ore fino a mezzanotte, meno il tempo già lavorato. Le ore partono da 8 al giorno, 4 nel fine settimana: è un'ipotesi, l'app lo dice e la correggi toccando le ore. Ciò che non ha una durata non entra nel conto, e anche questo è scritto.
 - **Fatte**: in una carta della board e nella pagina del brano, da riaprire quando vuoi.
 - **Brani (`#/brani`)**: un carosello di brani. Quello al centro è in primo piano: dietro c'è la sua copertina sfocata, sotto trovi fase, stato, prossimo passo, definitiva e data di uscita. In alto a sinistra ci sei tu, con il collaboratore del brano in piccolo, come nei Messaggi. I nomi sono quelli che scrivi in «con chi»: niente account.
-- **Calendario (`#/cal`)**: il mese con le copertine nei giorni di uscita e un puntino sulle scadenze. Sotto ci sono le uscite del mese e i brani ancora senza data.
-- **Barra in vetro** in basso: board, brani, calendario e +. Sulla board il + aggiunge una cosa da fare, altrove un brano.
+- **Calendario (`#/cal`)**: il mese intero. Una barra dice quanto è pieno ogni giorno, un puntino le scadenze, una copertina le uscite. Toccando un giorno si apre la sua board.
+- **Comandi**: solo due vetri in basso, a sinistra board e calendario, a destra +. Brani, persone e abitudini stanno nel profilo.
+- **Senza brano va bene**: un impegno può non avere un brano. La musica è un'aggiunta, non un obbligo.
 - **Brano (`#/t/…`)**: varianti ascoltabili. A sinistra di ognuna c'è una bandiera che la fissa come **definitiva**. La definitiva la scegli tu e la puoi togliere. L'ok è un'altra cosa: lo dà l'artista ed è legato all'impronta.
 
 ## Il giro
@@ -43,6 +46,9 @@ Impostazioni → servizio compatibile OpenAI: Gemini (chiave gratis), Ollama in 
 | `js/store.js` | stato (SCHEMA 4, `migrate`), validazione, operazioni, definitiva, uscite, collaboratori, annulla, demo |
 | `js/plan.js` | il conto delle ore: ci sta o no, primo giorno buono, spostamento migliore. Funzioni pure |
 | `js/people.js` | persone, lettura di un messaggio, testo incollato. Funzioni pure |
+| `js/orari.js` | a che ora va ogni cosa. Funzione pura |
+| `js/habits.js` | abitudini: ora e durata imparate, preferenze dette |
+| `js/intake.js` | dalle parole alle cose precise, con il parser di Tempo |
 | `js/layout.js` | dove sta ogni carta sulla board, senza sovrapposizioni. Funzione pura |
 | `js/cards.js` | aspetto delle carte: sfumature, facce, icone, cifre a punti |
 | `js/board.js` | interfaccia della board: viste, carte, trascinamento, fogli |
@@ -66,6 +72,7 @@ node --test tests/*.test.js
 
 ## Limiti noti
 
+- La voce usa il riconoscimento del browser: dove manca si scrive, o si usa il microfono della tastiera. Un impegno di ogni settimana non passa la mezzanotte.
 - I messaggi non arrivano da soli: vanno incollati. Le regole che li leggono sono semplici e in italiano, per questo ogni proposta si conferma o si cambia.
 - Nessun backend: l'ok torna solo quando importi la chat. L'artista non vede lo stato. Per ora non ci sono account per i collaboratori.
 - L'audio non viaggia nei backup e non si sincronizza tra dispositivi.

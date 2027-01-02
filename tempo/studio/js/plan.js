@@ -9,7 +9,27 @@ export const DAY_MAX = 16 * 60;
 
 export const addDays = (key, n) => { const [y, m, d] = key.split('-').map(Number); return dateKey(new Date(y, m - 1, d + n).getTime()); };
 export const dowOf = (key) => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d).getDay(); };
-const midnightMin = (now) => { const d = new Date(now); return 1440 - d.getHours() * 60 - d.getMinutes(); };
+const clockMin = (now) => { const d = new Date(now); return d.getHours() * 60 + d.getMinutes(); };
+const midnightMin = (now) => 1440 - clockMin(now);
+
+/** Toglie gli intervalli occupati da quelli liberi. */
+export function subtract(gaps, busy) {
+  let out = gaps;
+  for (const [x, y] of busy) out = out.flatMap(([a, b]) => (y <= a || x >= b ? [[a, b]] : [[a, x], [y, b]].filter(([p, q]) => q - p >= 5)));
+  return out;
+}
+/** Ciò che quel giorno ha un'ora precisa: appuntamenti e impegni di ogni settimana. */
+export function fixedOn(s, key, now = 0) {
+  const appts = s.tasks.filter((k) => k.start != null && k.day === key && isMine(s, k) && !k.done && k.id !== s.now?.id).map((k) => ({ id: k.id, day: key, start: k.start, end: Math.min(1440, k.start + (k.min || 60)), type: 'fixed', why: '' }));
+  const week = s.fixed.filter((f) => f.wd.includes(dowOf(key))).map((f) => ({ id: f.id, day: key, start: f.start, end: f.end, type: 'week', why: '' }));
+  const from = key === dateKey(now) ? clockMin(now) : 0;
+  return [...week, ...appts].filter((b) => b.end > from).sort((a, b) => a.start - b.start);
+}
+/** I buchi del giorno: dall'ora in cui cominci a quella in cui smetti, tolto ciò che ha un'ora precisa. Oggi solo da adesso in poi. */
+export function openOn(s, key, now) {
+  const from = key === dateKey(now) ? Math.max(s.day.from, clockMin(now)) : s.day.from;
+  return from < s.day.to ? subtract([[from, s.day.to]], fixedOn(s, key, now).map((b) => [b.start, b.end])) : [];
+}
 
 /** Tocca a te? Senza nome, «io», «tu» o il tuo nome nelle impostazioni. */
 export function isMine(s, k) {
@@ -80,23 +100,27 @@ export function workedToday(s, now) {
 /** Le ore che hai detto di avere quel giorno, senza guardare l'orologio. */
 export const setOn = (s, key) => s.hours.days[key] ?? s.hours.week[dowOf(key)];
 
-/** Minuti davvero liberi: oggi tolgo ciò che hai già lavorato e non vado oltre la mezzanotte. */
+/** Minuti davvero liberi: tolgo gli appuntamenti e, oggi, ciò che hai già lavorato. Mai più dei buchi che ci sono. */
 export function freeOn(s, key, now) {
-  const base = setOn(s, key);
-  if (key !== dateKey(now)) return base;
-  return Math.max(0, Math.min(base - workedToday(s, now), midnightMin(now)));
+  const today = key === dateKey(now);
+  let base = setOn(s, key);
+  // un giorno che tieni chiuso, ma per cui hai detto «quel giorno faccio questo»: quel tempo c'è
+  if (!base) base = s.tasks.reduce((a, k) => a + (!k.done && k.day === key && k.start == null && isMine(s, k) ? leftOf(s, k, now) || 0 : 0), 0);
+  else base -= fixedOn(s, key, now).reduce((a, b) => a + (b.type === 'fixed' ? b.end - Math.max(b.start, today ? clockMin(now) : 0) : 0), 0);
+  const room = openOn(s, key, now).reduce((a, [x, y]) => a + y - x, 0);
+  return Math.max(0, Math.min(today ? base - workedToday(s, now) : base, room));
 }
 
 // ---- ci sta?
 const byDue = (a, b) => a.day.localeCompare(b.day) || (a.ord || 0) - (b.ord || 0) || (a.at || 0) - (b.at || 0);
 export const NEW = '+';
 
-/** Le mie cose aperte con una data, in ordine. `over` prova una modifica: { id: { due, min } }, con NEW per una cosa che non c'è ancora. */
+/** Le mie cose aperte con una data e senza un'ora precisa, in ordine. `over` prova una modifica: { id: { due, min } }, con NEW per una cosa che non c'è ancora. */
 export function queue(s, now, over = {}) {
   const today = dateKey(now);
   const list = s.tasks.filter((k) => !k.done && isMine(s, over[k.id] ? { ...k, ...over[k.id] } : k)).map((k) => ({ ...k, ...over[k.id] }));
   if (over[NEW]) list.push({ id: NEW, at: Infinity, spent: 0, ...over[NEW] });
-  return list.filter((k) => k.due).map((k) => ({ ...k, day: k.due < today ? today : k.due })).sort(byDue);
+  return list.filter((k) => k.due && k.start == null).map((k) => ({ ...k, day: k.due < today ? today : k.due })).sort(byDue);
 }
 
 /** id → { margin, load, free } in minuti, solo per le cose con data e stima. */
@@ -164,16 +188,5 @@ export function bestMove(s, now, { days = 30 } = {}) {
   return best;
 }
 
-/** Le cose aperte divise per vicinanza. Quella in corso resta fuori: sta al centro. */
-export function zones(s, now) {
-  const today = dateKey(now);
-  const z = { oggi: [], domani: [], settimana: [], dopo: [], senza: [], altri: [] };
-  const open = s.tasks.filter((k) => !k.done && k.id !== s.now?.id);
-  for (const k of queue(s, now)) if (k.id !== s.now?.id) z[k.day === today ? 'oggi' : k.day === addDays(today, 1) ? 'domani' : k.day <= addDays(today, 7) ? 'settimana' : 'dopo'].push(k);
-  for (const k of open) if (isMine(s, k) && !k.due) z.senza.push(k);
-  z.altri = open.filter((k) => !isMine(s, k)).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.at - b.at);
-  return z;
-}
-
-/** Cosa proporre al centro quando niente è in corso: la prima in coda, poi le cose senza data. */
-export const nextUp = (s, now) => queue(s, now)[0] || s.tasks.find((k) => !k.done && !k.due && isMine(s, k)) || null;
+/** Gli appuntamenti già passati di cui non so com'è andata. */
+export const pastFixed = (s, now) => s.tasks.filter((k) => !k.done && k.start != null && k.id !== s.now?.id && isMine(s, k) && (k.day < dateKey(now) || (k.day === dateKey(now) && k.start + (k.min || 60) <= clockMin(now)))).sort((a, b) => a.day.localeCompare(b.day) || a.start - b.start);

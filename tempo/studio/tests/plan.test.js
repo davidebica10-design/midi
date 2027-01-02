@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyState, addTrack, addTask, updateTask, deleteTask, startTask, stopTask, toggleTask, setHours, sanitizeState, snapshot, undo, deleteTrack } from '../js/store.js';
+import { schedule, nextOf } from '../js/orari.js';
 import { dueFrom } from '../js/chat.js';
-import { nameFrom, minutesFrom, kindOf, check, verdict, verdictText, freeOn, firstFit, bestMove, hurt, late, zones, nextUp, leftOf, NEW } from '../js/plan.js';
+import { nameFrom, minutesFrom, kindOf, check, verdict, verdictText, freeOn, firstFit, bestMove, hurt, late, leftOf, NEW } from '../js/plan.js';
 
 const at = (h, m = 0, d = 30) => new Date(2026, 11, d, h, m).getTime(); // mercoledì 30 dicembre 2026
 const D = (n) => `2027-01-${String(n).padStart(2, '0')}`;
-const base = () => { const s = emptyState(); s.me.name = 'io'; const t = addTrack(s, { title: 'vetro', artist: 'Sara' }); return { s, t }; };
+const base = () => { const s = emptyState(); s.me.name = 'io'; s.hours.week = [0, 240, 240, 240, 240, 240, 0]; const t = addTrack(s, { title: 'vetro', artist: 'Sara' }); return { s, t }; };
 const put = (s, t, what, min, due, more = {}) => addTask(s, t.id, { what, min, due, who: 'io', ...more }, at(9));
 
 test('durata dalle parole', () => {
@@ -50,14 +51,13 @@ test('sabato e domenica chiusi finché non li apri', () => {
 test('due promesse sullo stesso brano restano due', () => {
   const { s, t } = base();
   put(s, t, 'mix', 60, D(1)); put(s, t, 'master', 60, D(4));
-  assert.equal(zones(s, at(10)).settimana.length, 2);
+  assert.equal(check(s, at(10)).size, 2);
 });
 
 test('le cose degli altri non occupano le tue ore', () => {
   const { s, t } = base();
   const k = put(s, t, 'voci', 600, '2026-12-30', { who: 'Sara' });
   assert.equal(check(s, at(10)).has(k.id), false);
-  assert.equal(zones(s, at(10)).altri.length, 1);
 });
 
 test('senza durata: non conta e non finge di starci', () => {
@@ -69,8 +69,8 @@ test('senza durata: non conta e non finge di starci', () => {
 test('una cosa scaduta pesa su oggi', () => {
   const { s, t } = base();
   const k = put(s, t, 'vecchia', 60, '2026-12-20');
-  assert.equal(zones(s, at(10)).oggi[0].id, k.id);
-  assert.equal(nextUp(s, at(10)).id, k.id);
+  assert.equal(schedule(s, at(10)).days.get('2026-12-30')[0].id, k.id);
+  assert.equal(nextOf(s, schedule(s, at(10))).k.id, k.id);
 });
 
 test('firstFit: il giorno proposto regge e non manda fuori altro', () => {

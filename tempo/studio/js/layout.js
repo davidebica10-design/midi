@@ -1,7 +1,9 @@
 // Dove sta ogni carta sulla board: la prima al centro, le altre intorno. Più una cosa è vicina al centro, prima ti serve.
 
 /**
- * items: [{ id, h }] in ordine di importanza. Colonne larghe `w`, distanza `gap`; `ky` > 1 fa riempire prima i lati.
+ * side: 'up' = solo sopra (già fatto), 'down' = solo sotto (viene dopo). Senza, dove è più vicino.
+ * only: 'mid' = solo nella colonna centrale, 'side' = solo ai lati: sul telefono la giornata si legge dall'alto in basso, il resto sta intorno.
+ * items: [{ id, h, side, only }] in ordine di importanza. Colonne larghe `w`, distanza `gap`; `ky` > 1 fa riempire prima i lati.
  * → { pos: Map id → { x, y } (angolo in alto a sinistra, il centro della board è 0,0), box: { l, r, t, b } }
  */
 export function place(items, { cols = 3, w = 300, gap = 12, ky = 1 } = {}) {
@@ -12,9 +14,11 @@ export function place(items, { cols = 3, w = 300, gap = 12, ky = 1 } = {}) {
   items.forEach((it, n) => {
     let best = null;
     for (const c of col) {
+      if (it.only && cols > 1 && (it.only === 'mid') !== (c.x === 0)) continue;
       // colonna vuota: si parte all'altezza del centro, un po' sfalsati. Altrimenti sopra o sotto quello che c'è
-      const tries = c.top == null ? [c.shift - it.h / 2] : [c.bot + gap, c.top - gap - it.h];
+      const tries = c.top == null ? [it.side === 'up' ? -it.h - 60 : c.shift - it.h / 2] : [c.bot + gap, c.top - gap - it.h];
       tries.forEach((y, up) => {
+        if (c.top != null && it.side === (up ? 'down' : 'up')) return;
         const cy = y + it.h / 2;
         const d = n ? Math.hypot(c.x, cy * ky) * (up ? 1.18 : 1) : Math.abs(c.x);
         if (!best || d < best.d - 0.01) best = { d, c, y };
